@@ -1,0 +1,4 @@
+# keep GitHub's language statistics about the project's own code
+firmware/eink_dashboard/src/core/fonts.c linguist-generated
+firmware/eink_dashboard/src/core/stb_image.h linguist-vendored
+host/stb_image_write.h linguist-vendored
