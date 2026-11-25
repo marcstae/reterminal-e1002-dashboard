@@ -1,0 +1,9 @@
+13 images (SRF-Newsbilder + synthetischer Farbkeil), targets ready in 5.4s
+  12.26  Gewählt: linear, Sierra Lite, gemittelte Palette
+  12.42  gleich, aber Floyd-Steinberg
+  12.69  gleich, aber nur aitjcize-Palette
+  17.47  Fehlerdiffusion im sRGB-Raum
+  20.28  paperlesspaper-Standard
+  25.97  naiv: reine RGB-Farben
+  27.28  Bayer (geordnet)
+done in 44s

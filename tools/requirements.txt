@@ -1,0 +1,9 @@
+# Python tools (tests, dithering evaluation, README pictures, serial log)
+numpy
+pillow
+scipy
+numba
+matplotlib
+icalendar
+recurring-ical-events
+pyserial

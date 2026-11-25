@@ -1,0 +1,9 @@
+25 images (Kodak-Testbilder + synthetischer Farbkeil), targets ready in 10.6s
+  10.81  Gewählt: linear, Sierra Lite, gemittelte Palette
+  10.94  gleich, aber Floyd-Steinberg
+  11.89  gleich, aber nur aitjcize-Palette
+  16.79  Fehlerdiffusion im sRGB-Raum
+  18.07  paperlesspaper-Standard
+  23.98  naiv: reine RGB-Farben
+  27.51  Bayer (geordnet)
+done in 83s

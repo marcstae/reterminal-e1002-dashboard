@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Builds every picture in docs/img from the code and the logs in docs/logs.
+
+    python3 tools/docs_images.py
+
+Uses only the bundled demo data (host/demo) and the free Kodak test images
+(downloaded once to .cache/kodak), so no private data ends up in the pictures.
+"""
+import os, re, subprocess, sys, urllib.request
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+from scipy.ndimage import gaussian_filter
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import dither_eval as de  # noqa: E402
+
+IMG = os.path.join(ROOT, "docs", "img")
+LOGS = os.path.join(ROOT, "docs", "logs")
+BUILD = os.path.join(ROOT, "host", "build")
+KODAK = os.path.join(ROOT, ".cache", "kodak")
+
+INK, MUTED, SURFACE = (11, 11, 11), (82, 81, 78), (252, 252, 251)
+
+
+def font(size, bold=False, mono=False):
+    for path, idx in ([("/System/Library/Fonts/Menlo.ttc", 1 if bold else 0)] if mono else
+                      [("/System/Library/Fonts/HelveticaNeue.ttc", 1 if bold else 0),
+                       ("/System/Library/Fonts/Helvetica.ttc", 1 if bold else 0)]):
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size, index=idx)
+    return ImageFont.load_default()
+
+
+def up(im, k):
+    return im.resize((im.width * k, im.height * k), Image.NEAREST)
+
+
+def kodak(n):
+    os.makedirs(KODAK, exist_ok=True)
+    p = os.path.join(KODAK, f"kodim{n:02d}.png")
+    if not os.path.exists(p):
+        urllib.request.urlretrieve(f"https://r0k.us/graphics/kodak/kodak/kodim{n:02d}.png", p)
+    return p
+
+
+# ------------------------------------------------------------------ dashboard
+def dashboard():
+    subprocess.run([os.path.join(ROOT, "tools", "preview.sh"), "--demo"], check=True, stdout=subprocess.DEVNULL)
+    look = Image.open(os.path.join(BUILD, "preview_look.png")).convert("RGB")
+    native = Image.open(os.path.join(BUILD, "preview_native.png")).convert("RGB")
+    up(look, 2).save(os.path.join(IMG, "dashboard.png"), optimize=True)
+
+    # numbered areas
+    im = up(look, 2)
+    d = ImageDraw.Draw(im, "RGBA")
+    areas = [(1, (4, 4, 196, 188)), (2, (204, 4, 524, 146)), (3, (530, 4, 796, 128)),
+             (4, (206, 149, 786, 192)), (5, (6, 200, 476, 452)), (6, (494, 200, 790, 454)),
+             (7, (4, 456, 796, 479))]
+    f = font(30, bold=True)
+    for n, (x0, y0, x1, y1) in areas:
+        d.rounded_rectangle((2 * x0, 2 * y0, 2 * x1, 2 * y1), 10, outline=(42, 120, 214, 255), width=5)
+        cx, cy = 2 * x1 - 26, 2 * y0 + 26
+        if n == 7:
+            cx, cy = 2 * x0 + 900, 2 * y0 + 22
+        d.ellipse((cx - 22, cy - 22, cx + 22, cy + 22), fill=(42, 120, 214, 255))
+        d.text((cx, cy + 1), str(n), font=f, fill="white", anchor="mm")
+    im.save(os.path.join(IMG, "aufbau.png"), optimize=True)
+
+    # what the controller receives vs. what the panel looks like (photo + text detail)
+    box = (560, 225, 720, 330)
+    a, b = up(native.crop(box), 4), up(look.crop(box), 4)
+    W, H, top, gap = a.width, a.height, 56, 24
+    out = Image.new("RGB", (2 * W + gap, H + top), SURFACE)
+    out.paste(a, (0, top)); out.paste(b, (W + gap, top))
+    d = ImageDraw.Draw(out)
+    d.text((0, 14), "Was die Firmware sendet: 6 Farbcodes", font=font(26, True), fill=INK)
+    d.text((W + gap, 14), "Wie das Panel sie zeigt (gemessen)", font=font(26, True), fill=INK)
+    out.save(os.path.join(IMG, "farben.png"), optimize=True)
+
+    subprocess.run([os.path.join(BUILD, "preview"), "icons", os.path.join(BUILD, "icons.png")], check=True)
+    icons = Image.open(os.path.join(BUILD, "icons.png")).convert("RGB").crop((0, 0, 800, 280))
+    up(icons, 2).save(os.path.join(IMG, "wettersymbole.png"), optimize=True)
+
+
+# ------------------------------------------------------------------ dithering
+VARIANTS = [("Original", None),
+            ("Gewählt (ΔE 10,8)", de.TABLE[0][1]),
+            ("paperlesspaper-Standard (ΔE 18,1)", de.TABLE[4][1]),
+            ("naiv: reine RGB-Farben (ΔE 24,0)", de.TABLE[5][1])]
+
+
+def panel_srgb():
+    """mean measured palette, white-adapted (as the eye sees it), as 8-bit sRGB"""
+    pal = np.mean([de.adapted(t) for t in de.TRUTH], 0)
+    return (de.l2s(np.clip(pal, 0, 1)) * 255 + 0.5).astype(np.uint8)
+
+
+def load_slot(path):
+    im = Image.open(path).convert("RGB")
+    w, h = im.size
+    ch = w * de.H // de.W
+    im = im.crop((0, (h - ch) // 2, w, (h - ch) // 2 + ch)).resize((de.W, de.H), Image.LANCZOS)
+    return im, de.s2l(np.asarray(im) / 255.0)
+
+
+def simulate(path, eye=False):
+    """index maps shown with the panel colours. eye=True: as seen from a little distance,
+    i.e. neighbouring dots mixed in linear light (a browser that shrinks the raw pixels mixes
+    them in gamma space instead, which makes linear-light dithering look too dark)."""
+    orig, lin = load_slot(path)
+    pal = panel_srgb()
+    pal_lin = np.mean([de.adapted(t) for t in de.TRUTH], 0)
+    tiles = []
+    for label, v in VARIANTS:
+        if not eye:
+            tiles.append((label, orig if v is None else Image.fromarray(pal[de.run_variant(lin, v)])))
+            continue
+        src = (pal_lin[0] + (1 - pal_lin[0]) * lin) if v is None else pal_lin[de.run_variant(lin, v)]
+        seen = np.stack([gaussian_filter(src[..., ch], 1.3, mode="reflect") for ch in range(3)], -1)
+        tiles.append((label, Image.fromarray((de.l2s(np.clip(seen, 0, 1)) * 255 + 0.5).astype(np.uint8))))
+    return tiles
+
+
+def dithering():
+    tiles = simulate(kodak(3), eye=True)
+    k, gap, top = 2, 20, 46
+    tw, th = de.W * k, de.H * k
+    out = Image.new("RGB", (2 * tw + gap, 2 * (th + top) + gap // 2), SURFACE)
+    d = ImageDraw.Draw(out)
+    for i, (label, im) in enumerate(tiles):
+        x, y = (i % 2) * (tw + gap), (i // 2) * (th + top + gap // 2)
+        d.text((x, y + 10), label, font=font(24, i == 1), fill=INK)
+        out.paste(im.resize((tw, th), Image.BICUBIC), (x, y + top))
+    out.save(os.path.join(IMG, "dithering_vergleich.png"), optimize=True)
+
+    # pixel detail
+    tiles = simulate(kodak(23))
+    box, k = (150, 28, 222, 82), 5
+    cw, chh = (box[2] - box[0]) * k, (box[3] - box[1]) * k
+    out = Image.new("RGB", (4 * cw + 3 * 14, chh + 44), SURFACE)
+    d = ImageDraw.Draw(out)
+    for i, (label, im) in enumerate(tiles):
+        x = i * (cw + 14)
+        d.text((x, 8), label.split(" (")[0], font=font(22, i == 1), fill=INK)
+        out.paste(up(im.crop(box), k), (x, 44))
+    out.save(os.path.join(IMG, "dithering_zoom.png"), optimize=True)
+
+
+# ------------------------------------------------------------------ charts
+def read_table(name):
+    rows = []
+    for line in open(os.path.join(LOGS, name), encoding="utf-8"):
+        m = re.match(r"\s*([\d.]+)\s{2}(.+)$", line.rstrip())
+        if m:
+            rows.append((m.group(2), float(m.group(1))))
+    return rows
+
+
+def chart_dithering():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import FancyBboxPatch
+
+    srf, kod = read_table("dither_table_srf.log"), read_table("dither_table_kodak.log")
+    labels = [l for l, _ in kod]
+    series = [("13 SRF-Newsbilder", dict(srf), "#2a78d6"), ("25 Kodak-Testbilder", dict(kod), "#eb6834")]
+    plt.rcParams.update({"font.family": "Helvetica Neue", "font.size": 11})
+    fig, ax = plt.subplots(figsize=(9, 4.6), dpi=160)
+    fig.patch.set_facecolor("#fcfcfb"); ax.set_facecolor("#fcfcfb")
+    bh, pitch = 0.30, 1.0
+    for si, (name, vals, col) in enumerate(series):
+        for i, l in enumerate(labels):
+            v = vals[l]
+            y = i * pitch + (si - 0.5) * (bh + 0.06)
+            ax.add_patch(FancyBboxPatch((0, y - bh / 2), v, bh, boxstyle="round,pad=0,rounding_size=0.08",
+                                        mutation_aspect=0.25, linewidth=0, facecolor=col))
+            ax.text(v + 0.3, y, f"{v:.1f}".replace(".", ","), va="center", fontsize=9.5, color="#0b0b0b")
+    ax.set_yticks([i * pitch for i in range(len(labels))])
+    ax.set_yticklabels(labels)
+    ax.get_yticklabels()[0].set_fontweight("bold")
+    ax.invert_yaxis()
+    ax.set_xlim(0, 31)
+    ax.set_ylim(len(labels) - 0.4, -0.6)
+    ax.set_xlabel("mittlere Farbabweichung ΔE (S-CIELAB) · kleiner ist besser", color="#52514e")
+    ax.xaxis.grid(True, color="#e4e3df", linewidth=0.8); ax.set_axisbelow(True)
+    for s in ("top", "right", "left"):
+        ax.spines[s].set_visible(False)
+    ax.spines["bottom"].set_color("#c3c2b7")
+    ax.tick_params(axis="y", length=0, colors="#0b0b0b"); ax.tick_params(axis="x", colors="#52514e")
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for _, _, c in series]
+    ax.legend(handles, [n for n, _, _ in series], loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, frameon=False)
+    fig.tight_layout()
+    fig.savefig(os.path.join(IMG, "dithering_messung.png"), facecolor=fig.get_facecolor())
+    plt.close(fig)
+
+
+def chart_cycle():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    log = open(os.path.join(LOGS, "geraet_aufwachen.log"), encoding="utf-8").read()
+    ms = lambda pat: int(re.search(pat, log).group(1)) / 1000  # noqa: E731
+    phases = [("WLAN", ms(r"Wi-Fi ok \(fast.*?in (\d+) ms"), "#2a78d6"),
+              ("Wetter", ms(r"weather.json: \d+ bytes in (\d+) ms"), "#eb6834"),
+              ("Kalender", ms(r"cal.ics: \d+ bytes in (\d+) ms"), "#1baf7a"),
+              ("News", ms(r"news.xml: \d+ bytes in (\d+) ms"), "#eda100"),
+              ("Rendern", ms(r"rendered in (\d+) ms"), "#e87ba4"),
+              ("Panel-Refresh", ms(r"panel refreshed in (\d+) ms"), "#008300")]
+    plt.rcParams.update({"font.family": "Helvetica Neue", "font.size": 11})
+    fig, ax = plt.subplots(figsize=(9, 1.9), dpi=160)
+    fig.patch.set_facecolor("#fcfcfb"); ax.set_facecolor("#fcfcfb")
+    x = 0
+    for i, (name, dur, col) in enumerate(phases):
+        ax.barh(0, dur - 0.08, left=x + 0.04, height=0.42, color=col, linewidth=0)
+        lab = f"{name}\n{dur:.1f} s".replace(".", ",")
+        if dur > 6:
+            ax.text(x + dur / 2, 0, lab.replace("\n", "  "), ha="center", va="center", color="white", fontweight="bold")
+        else:
+            ax.text(x + dur / 2, 0.36 if i % 2 == 0 else -0.36, lab, ha="center",
+                    va="bottom" if i % 2 == 0 else "top", fontsize=9.5, color="#0b0b0b")
+        x += dur
+    ax.text(x + 0.6, 0, f"wach {x:.0f} s,\ndann Deep Sleep\nbis :00 / :30".replace(".", ","),
+            va="center", fontsize=9.5, color="#52514e")
+    ax.set_xlim(0, x + 7); ax.set_ylim(-0.95, 0.95)
+    ax.set_yticks([])
+    ax.set_xlabel("Sekunden nach dem Aufwachen (gemessen am Gerät)", color="#52514e")
+    for s in ("top", "right", "left"):
+        ax.spines[s].set_visible(False)
+    ax.spines["bottom"].set_color("#c3c2b7"); ax.tick_params(axis="x", colors="#52514e")
+    fig.tight_layout()
+    fig.savefig(os.path.join(IMG, "ablauf.png"), facecolor=fig.get_facecolor())
+    plt.close(fig)
+
+
+# ------------------------------------------------------------------ test runs
+def terminal(blocks, out):
+    """renders command + output like a terminal window"""
+    f, fb = font(17, mono=True), font(17, bold=True, mono=True)
+    lines = []
+    for cmd, text in blocks:
+        lines.append(("cmd", "$ " + cmd))
+        lines += [("out", l) for l in text.rstrip("\n").split("\n")]
+        lines.append(("out", ""))
+    lines.pop()
+    lh, pad, bar = 25, 22, 34
+    w = max(int(f.getlength(t)) for _, t in lines) + 2 * pad
+    h = bar + pad + lh * len(lines) + pad
+    im = Image.new("RGB", (max(w, 760), h), (30, 31, 34))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, im.width, bar), fill=(52, 53, 58))
+    for i, c in enumerate([(255, 95, 87), (254, 188, 46), (40, 200, 64)]):
+        d.ellipse((14 + i * 22, 11, 26 + i * 22, 23), fill=c)
+    y = bar + pad
+    for kind, t in lines:
+        col = (230, 230, 230)
+        if kind == "cmd":
+            col = (120, 190, 255)
+        elif "OK" in t or "Gewählt" in t:
+            col = (110, 215, 120)
+        d.text((pad, y), t, font=fb if kind == "cmd" else f, fill=col)
+        y += lh
+    im.save(out, optimize=True)
+
+
+def tests():
+    ics = open(os.path.join(LOGS, "test_ics.log"), encoding="utf-8").read()
+    dt = open(os.path.join(LOGS, "dither_table_kodak.log"), encoding="utf-8").read()
+    dt = "\n".join(l for l in dt.splitlines() if not l.startswith("done"))
+    terminal([("python3 tests/test_ics.py", ics),
+              ("python3 tools/dither_eval.py table --imgs .cache/kodak", dt)],
+             os.path.join(IMG, "tests.png"))
+
+
+if __name__ == "__main__":
+    os.makedirs(IMG, exist_ok=True)
+    dashboard()
+    dithering()
+    chart_dithering()
+    chart_cycle()
+    tests()
+    print("docs/img:", ", ".join(sorted(os.listdir(IMG))))

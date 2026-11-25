@@ -1,0 +1,13 @@
+# private: Wi-Fi password + private calendar link
+firmware/eink_dashboard/secrets.h
+# build output (the compiled firmware contains the secrets!)
+firmware/eink_dashboard/build/
+host/build/
+# factory firmware dump, local data, caches
+backup/
+.cache/
+tools/imgs/
+tools/results_*.json
+__pycache__/
+.venv/
+.DS_Store

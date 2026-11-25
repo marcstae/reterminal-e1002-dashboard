@@ -1,0 +1,4 @@
+Kalender:    tests/data/recurring.ics
+Zeitraum:    2026-01-01 bis 2027-12-31, 105 Fenster zu 14 Tagen
+Termine:     367 verschiedene, 730 Vergleiche
+Ergebnis:    OK, 0 Abweichungen

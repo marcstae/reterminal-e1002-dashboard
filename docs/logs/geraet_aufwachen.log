@@ -1,0 +1,30 @@
+== eink-dashboard boot 1, wake causes 0x1, rotation 0, PSRAM 8188 KB free
+battery 4.14 V (99%), indoor 25.9 C / 46 %
+Wi-Fi ok (scan, ch 1, -43 dBm) in 1601 ms
+  weather.json: 2565 bytes in 2492 ms
+  cal.ics: 80208 bytes in 2136 ms
+  calendar: 8 occurrences in the next 14 days
+  news.xml: 35578 bytes in 2811 ms
+  news: Baselbieter Landeskirche rüffelt Bischof wegen Vertuschung
+rendered in 1466 ms
+_PowerOn : 170999
+Busy Timeout!
+_refresh : 20001051
+_PowerOff : 139000
+panel refreshed in 31110 ms
+sleeping 91 s
+== eink-dashboard boot 2, wake causes 0x10, rotation 1, PSRAM 8188 KB free
+battery 4.15 V (100%), indoor 25.9 C / 46 %
+Wi-Fi ok (fast, ch 1, -47 dBm) in 1602 ms
+  weather.json: 2565 bytes in 2473 ms
+  cal.ics: 80208 bytes in 2190 ms
+  calendar: 8 occurrences in the next 14 days
+  news.xml: 35578 bytes in 2787 ms
+  news: Expandierende Jungfraubahnen - Chance oder Klumpenrisiko?
+rendered in 1462 ms
+_PowerOn : 170999
+Busy Timeout!
+_refresh : 20000050
+_PowerOff : 139001
+panel refreshed in 31108 ms
+sleeping 1753 s
