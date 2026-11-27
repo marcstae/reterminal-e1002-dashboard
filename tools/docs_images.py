@@ -202,14 +202,21 @@ def chart_cycle():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    log = open(os.path.join(LOGS, "geraet_aufwachen.log"), encoding="utf-8").read()
-    ms = lambda pat: int(re.search(pat, log).group(1)) / 1000  # noqa: E731
-    phases = [("WLAN", ms(r"Wi-Fi ok \(fast.*?in (\d+) ms"), "#2a78d6"),
+    # the last wake-up in the log (a timer wake: Wi-Fi without scan, no fuel prices due)
+    log = open(os.path.join(LOGS, "geraet_aufwachen.log"), encoding="utf-8").read().split("== eink-dashboard")[-1]
+
+    def ms(*pats):  # sum of the matching durations, 0 if none is in this wake-up
+        return sum(int(m.group(1)) for p in pats for m in re.finditer(p, log)) / 1000
+
+    phases = [("WLAN", ms(r"Wi-Fi ok \(.*?in (\d+) ms"), "#2a78d6"),
               ("Wetter", ms(r"weather.json: \d+ bytes in (\d+) ms"), "#eb6834"),
               ("Kalender", ms(r"cal.ics: \d+ bytes in (\d+) ms"), "#1baf7a"),
-              ("News", ms(r"news.xml: \d+ bytes in (\d+) ms"), "#eda100"),
+              ("News", ms(r"news2?.xml: \d+ bytes in (\d+) ms"), "#eda100"),
+              ("Foto", ms(r"photo.jpg: \d+ bytes in (\d+) ms"), "#7f63c8"),
+              ("Benzin", ms(r"fuel: \d+ bytes in (\d+) ms", r"fuel average: \d+ bytes in (\d+) ms"), "#b5651d"),
               ("Rendern", ms(r"rendered in (\d+) ms"), "#e87ba4"),
               ("Panel-Refresh", ms(r"panel refreshed in (\d+) ms"), "#008300")]
+    phases = [p for p in phases if p[1] > 0]
     plt.rcParams.update({"font.family": "Helvetica Neue", "font.size": 11})
     fig, ax = plt.subplots(figsize=(9, 1.9), dpi=160)
     fig.patch.set_facecolor("#fcfcfb"); ax.set_facecolor("#fcfcfb")
@@ -259,7 +266,7 @@ def terminal(blocks, out):
         col = (230, 230, 230)
         if kind == "cmd":
             col = (120, 190, 255)
-        elif "OK" in t or "Gewählt" in t:
+        elif "OK" in t or "Gewählt" in t or " 0 failed" in t:
             col = (110, 215, 120)
         d.text((pad, y), t, font=fb if kind == "cmd" else f, fill=col)
         y += lh
@@ -270,7 +277,9 @@ def tests():
     ics = open(os.path.join(LOGS, "test_ics.log"), encoding="utf-8").read()
     dt = open(os.path.join(LOGS, "dither_table_kodak.log"), encoding="utf-8").read()
     dt = "\n".join(l for l in dt.splitlines() if not l.startswith("done"))
+    core = open(os.path.join(LOGS, "test_core.log"), encoding="utf-8").read()
     terminal([("python3 tests/test_ics.py", ics),
+              ("tools/test_core.sh", core),
               ("python3 tools/dither_eval.py table --imgs .cache/kodak", dt)],
              os.path.join(IMG, "tests.png"))
 

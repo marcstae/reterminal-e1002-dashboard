@@ -395,7 +395,11 @@ void setup() {
   b.clear();
   if (m.newsOk && !m.news.imageId.empty() && online) {
     Buf img;
-    if (httpGet(news::imageUrl(m.news.imageId).c_str(), img)) image::decodeJpeg(img.data, img.len, m.photo);
+    uint32_t t0 = millis();
+    if (httpGet(news::imageUrl(m.news.imageId).c_str(), img)) {
+      LOG("  photo.jpg: %u bytes in %u ms\n", (unsigned)img.len, (unsigned)(millis() - t0));
+      image::decodeJpeg(img.data, img.len, m.photo);
+    }
     img.clear();
   }
   WiFi.disconnect(true);

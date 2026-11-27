@@ -40,10 +40,13 @@ Meldung, die noch nicht gezeigt wurde, abgestimmt auf die Tageszeit:
 `host/build/preview day host/demo` (oder ein Ordner mit echten Feeds) simuliert einen ganzen Tag und zeigt, welche Meldung bei welchem Refresh erscheint.
 
 **Lohnt sich die Fahrt zu Villoel?** Hin und zurück sind es 13 km, das Auto braucht 11,37 l/100 km, also
-kostet die Fahrt rund 1,5 l Benzin. Die Firmware rechnet aus, ab wie vielen getankten Litern der tiefere Preis
-gegenüber dem Schweizer Durchschnitt diese Fahrt bezahlt, und zeigt das Ergebnis in der Fusszeile:
+kostet die Fahrt 13 × 11,37 / 100 = 1,48 l Benzin, bei 1.75 Fr./l rund 2.59 Fr. Villoel ist mit 1.75 gegenüber
+dem Schweizer Durchschnitt von 1.83 um 8 Rp./l günstiger, die Fahrt ist also ab 2.59 / 0.08 ≈ 32,4 l bezahlt,
+aufgerundet 33 l (Preise vom 27.11.2026). Die Firmware rechnet das bei jedem Refresh mit den aktuellen Preisen
+und zeigt das Ergebnis in der Fusszeile:
 grün mit Häkchen («Hinfahren lohnt ab 33 l»), wenn das bei einer üblichen Tankfüllung von 50 l erreicht wird,
-sonst rot mit Kreuz («lohnt erst ab 130 l» oder «lohnt nicht»). Strecke, Verbrauch und Tankmenge stehen in
+sonst rot mit Kreuz («lohnt erst ab 130 l», etwa bei einem Durchschnitt von 1.77, oder «lohnt nicht», wenn
+Villoel nicht günstiger ist). Strecke, Verbrauch und Tankmenge stehen in
 `config.h`. Für die nächstgelegene Tankstelle (Sonnenland Windisch) gibt es keine abrufbaren Preise, deshalb
 dient der Schweizer Durchschnitt als Vergleich.
 
@@ -77,11 +80,14 @@ Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223`
 
 ## Wie es läuft
 
-<img src="docs/img/ablauf.png" width="720" alt="Zeitlicher Ablauf eines Aufwachzyklus: 10 s Daten, 31 s Panel-Refresh">
+<img src="docs/img/ablauf.png" width="720" alt="Zeitlicher Ablauf eines Kaltstarts: 12 s Daten, 6 s Benzinpreise, 29 s Panel-Refresh">
 
 - **Takt:** Aktualisierung jeweils kurz nach :00 und :30. Zwischen 23 und 6 Uhr ist Pause, nur um Mitternacht
   wechselt das Datum. Dazwischen liegt das Gerät im Deep Sleep.
-- **Pro Durchgang** ist das Gerät rund 42 s wach, davon 31 s für den Refresh des Panels (am Gerät gemessen).
+- **Pro Durchgang:** Gemessen ist ein Kaltstart nach dem Flashen ([Log](docs/logs/geraet_aufwachen.log)).
+  Die geloggten Phasen ergeben 48 s, davon 29,3 s für den Refresh des Panels und 5,8 s für die beiden
+  Benzinpreise, die im Alltag nur alle 6 bzw. 12 Stunden anfallen. Ein gewöhnlicher Durchgang dauert damit rund
+  42 s. Nicht einzeln geloggt sind Zeitabgleich und Foto-Download (die Firmware loggt das Foto inzwischen).
   Das WLAN ist in rund 1,6 s verbunden, ab dem zweiten Durchgang ohne Suchlauf (Kanal und Access Point gespeichert).
 - **Benzinpreis:** Er ändert sich selten. Der Villoel-Preis wird deshalb nur alle 6 Stunden geladen, der
   Schweizer Durchschnitt des TCS (aktualisiert alle 1 bis 3 Wochen) alle 12 Stunden. Die letzten Werte bleiben über
@@ -94,8 +100,10 @@ Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223`
   ohne das Display aufzufrischen, und startet nach dem Laden von selbst. Dazu kommt die Pause per langem Tastendruck.
 - **Robust:** HTTPS mit Zertifikatsprüfung. Die letzten erfolgreichen Downloads liegen im Flash-Cache, fehlt das
   Netz, erscheinen sie mit dem Vermerk «Daten alt». Ein Watchdog schickt das Gerät nach 3 Minuten sicher schlafen.
-- **Akku:** Die Schätzung liegt bei rund 6 Wochen pro Ladung, realistisch 1 bis 2 Monate. Sie beruht auf
-  ca. 1 mAh pro Durchgang und 35 Durchgängen pro Tag, die Akkukapazität ist nicht nachgemessen.
+- **Akku:** Die Schätzung liegt bei rund 6 Wochen pro Ladung, realistisch 1 bis 2 Monate. Gerechnet ist mit
+  ca. 1 mAh pro Durchgang von rund 42 s und 35 Durchgängen pro Tag (06:00 bis 22:30 alle 30 Minuten, dazu
+  Mitternacht), dazu die Benzinabrufe mit zusammen rund 15 s pro Tag: knapp 36 mAh pro Tag. Sechs Wochen
+  entsprechen damit rund 1500 mAh nutzbarer Kapazität. Stromverbrauch und Akkukapazität sind nicht nachgemessen.
 
 ## Farben und Dithering
 
@@ -142,24 +150,23 @@ obwohl dieser auf dem Panel deutlich zu hell und zu blass ist.</sub>
 | [`tools/dither_eval.py`](tools/dither_eval.py) | Dithering-Varianten auf 13 SRF-Newsbildern und 25 freien Kodak-Testbildern, jeweils mit synthetischem Farbkeil | gleiche Rangfolge, siehe oben |
 | am Gerät | Kaltstart, Aufwachen per Timer, schnelles Wiederverbinden, Wechsel der Meldungen, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
 
-Ein Durchgang auf dem Gerät nach dem Flashen («HTTP -11»: Zeitüberschreitung beim TCS, der zweite Versuch klappt):
+Der gemessene Kaltstart vom 27.11.2026 ([vollständiges Log](docs/logs/geraet_aufwachen.log)):
 
 ```text
 == eink-dashboard boot 1, wake causes 0x1, PSRAM 8188 KB free
-battery 4.10 V (94%), indoor 23.8 C / 41 %
-Wi-Fi ok (scan, ch 1, -48 dBm) in 1601 ms
-  weather.json: 2564 bytes in 2452 ms
-  cal.ics: 81652 bytes in 2341 ms
+battery 4.11 V (96%), indoor 23.9 C / 41 %
+Wi-Fi ok (scan, ch 1, -48 dBm) in 1600 ms
+  weather.json: 2563 bytes in 2495 ms
+  cal.ics: 81652 bytes in 2098 ms
   calendar: 8 occurrences in the next 14 days
-  news.xml: 35740 bytes in 2686 ms
-  news2.xml: 45037 bytes in 2717 ms
-  news (new, in between, 1 shown, 24 top stories): Kanton verlangt: Der Blitzer in Baden muss abgeschaltet werden
-  fuel: 23920 bytes in 1692 ms, Bleifrei 95 1.750
-  HTTP -11
-  fuel average: 469266 bytes in 20416 ms, 1.83 from 24.11.2026
-rendered in 1231 ms
+  news.xml: 35740 bytes in 2781 ms
+  news2.xml: 45073 bytes in 2809 ms
+  news (new, look time, 1 shown, 24 top stories): Krankenkasse und Co.: Die grössten Sorgen der Schweizer
+  fuel: 23920 bytes in 1765 ms, Bleifrei 95 1.750
+  fuel average: 469266 bytes in 4026 ms, 1.83 from 24.11.2026
+rendered in 1232 ms
 panel refreshed in 29259 ms
-sleeping 1553 s
+sleeping 338 s
 ```
 
 ```bash
@@ -183,7 +190,7 @@ Sie decken alle WMO-Wettercodes ab, die Open-Meteo liefert.
 | | |
 |---|---|
 | SoC | ESP32-S3, 8 MB PSRAM (OPI), 32 MB Flash |
-| Display | GDEP073E01, 7,3" Spectra 6, 800 × 480, Refresh ca. 31 s |
+| Display | GDEP073E01, 7,3" Spectra 6, 800 × 480, Refresh ca. 29 bis 31 s (gemessen) |
 | EPD (SPI) | SCK 7, MOSI 9, CS 10, DC 11, RST 12, BUSY 13 |
 | Tasten | GPIO 3 (rechts), 4 (Mitte), 5 (links), aktiv low, wecken aus dem Deep Sleep |
 | LED | GPIO 6, aktiv low (leuchtet bei Tastendruck) |

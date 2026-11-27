@@ -1,30 +1,18 @@
-== eink-dashboard boot 1, wake causes 0x1, rotation 0, PSRAM 8188 KB free
-battery 4.14 V (99%), indoor 25.9 C / 46 %
-Wi-Fi ok (scan, ch 1, -43 dBm) in 1601 ms
-  weather.json: 2565 bytes in 2492 ms
-  cal.ics: 80208 bytes in 2136 ms
+== eink-dashboard boot 1, wake causes 0x1, PSRAM 8188 KB free
+battery 4.11 V (96%), indoor 23.9 C / 41 %
+Wi-Fi ok (scan, ch 1, -48 dBm) in 1600 ms
+  weather.json: 2563 bytes in 2495 ms
+  cal.ics: 81652 bytes in 2098 ms
   calendar: 8 occurrences in the next 14 days
-  news.xml: 35578 bytes in 2811 ms
-  news: Baselbieter Landeskirche rüffelt Bischof wegen Vertuschung
-rendered in 1466 ms
+  news.xml: 35740 bytes in 2781 ms
+  news2.xml: 45073 bytes in 2809 ms
+  news (new, look time, 1 shown, 24 top stories): Krankenkasse und Co.: Die grössten Sorgen der Schweizer
+  fuel: 23920 bytes in 1765 ms, Bleifrei 95 1.750
+  fuel average: 469266 bytes in 4026 ms, 1.83 from 24.11.2026
+rendered in 1232 ms
 _PowerOn : 170999
 Busy Timeout!
-_refresh : 20001051
-_PowerOff : 139000
-panel refreshed in 31110 ms
-sleeping 91 s
-== eink-dashboard boot 2, wake causes 0x10, rotation 1, PSRAM 8188 KB free
-battery 4.15 V (100%), indoor 25.9 C / 46 %
-Wi-Fi ok (fast, ch 1, -47 dBm) in 1602 ms
-  weather.json: 2565 bytes in 2473 ms
-  cal.ics: 80208 bytes in 2190 ms
-  calendar: 8 occurrences in the next 14 days
-  news.xml: 35578 bytes in 2787 ms
-  news: Expandierende Jungfraubahnen - Chance oder Klumpenrisiko?
-rendered in 1462 ms
-_PowerOn : 170999
-Busy Timeout!
-_refresh : 20000050
-_PowerOff : 139001
-panel refreshed in 31108 ms
-sleeping 1753 s
+_refresh : 20001040
+_PowerOff : 138999
+panel refreshed in 29259 ms
+sleeping 338 s
