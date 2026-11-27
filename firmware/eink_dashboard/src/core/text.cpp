@@ -213,12 +213,18 @@ std::string ellipsize(const uint8_t* font, const std::string& s, int maxWidth) {
 std::vector<std::string> wrap(const uint8_t* font, const std::string& s, int maxWidth, int maxLines) {
   std::vector<std::string> words;
   std::string cur;
+  // a dash between words stays with the word before it, so no line starts with "-"
+  auto push = [&]() {
+    if (cur.empty()) return;
+    if (cur == "-" && !words.empty()) words.back() += " -";
+    else words.push_back(cur);
+    cur.clear();
+  };
   for (char ch : s) {
-    if (ch == ' ' || ch == '\n' || ch == '\t') {
-      if (!cur.empty()) { words.push_back(cur); cur.clear(); }
-    } else cur += ch;
+    if (ch == ' ' || ch == '\n' || ch == '\t') push();
+    else cur += ch;
   }
-  if (!cur.empty()) words.push_back(cur);
+  push();
 
   std::vector<std::string> lines;
   std::string line;

@@ -25,6 +25,7 @@
 #include "secrets.h"
 #include "net.h"
 #include "src/core/canvas.h"
+#include "src/core/fuel.h"
 #include "src/core/ics.h"
 #include "src/core/image.h"
 #include "src/core/layout.h"
@@ -47,6 +48,8 @@ RTC_DATA_ATTR int g_failures = 0;
 RTC_DATA_ATTR uint8_t g_bssid[6];
 RTC_DATA_ATTR int32_t g_channel = 0;
 RTC_DATA_ATTR uint32_t g_boots = 0;
+RTC_DATA_ATTR float g_fuel = NAN;     // last fuel price and when it was fetched
+RTC_DATA_ATTR time_t g_fuelAt = 0;
 
 SPIClass hspi(HSPI);
 GxEPD2_730c_GDEP073E01 epd(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);
@@ -211,7 +214,7 @@ void setup() {
   LittleFS.begin(true);
 
   Model m;
-  m.place = PLACE_NAME;
+  m.fuelLabel = FUEL_LABEL;
   float volts = 0;
   m.batteryPct = batteryPercent(volts);
   readClimate(m.indoorTemp, m.indoorHum);
@@ -259,10 +262,23 @@ void setup() {
     if (!items.empty()) {
       int n = (int)items.size() < NEWS_ROTATE ? (int)items.size() : NEWS_ROTATE;
       m.news = items[g_rotation % n];
+      m.moreHeadlines = news::nextHeadlines(items, g_rotation % n, n, 3);
       m.newsOk = true;
       LOG("  news: %s\n", m.news.title.c_str());
     }
   }
+  // fuel price: changes rarely, so only every FUEL_REFRESH_HOURS (kept in RTC memory across deep sleep)
+  if (online && (g_fuelAt == 0 || m.now - g_fuelAt >= FUEL_REFRESH_HOURS * 3600 || m.now < g_fuelAt)) {
+    uint32_t t0 = millis();
+    if (httpGet(FUEL_URL, b, 512 * 1024)) {
+      float p = fuel::parse((const char*)b.data, b.len, FUEL_MATCH);
+      LOG("  fuel: %u bytes in %u ms, %s %.3f\n", (unsigned)b.len, (unsigned)(millis() - t0), FUEL_MATCH, p);
+      if (!isnan(p)) { g_fuel = p; g_fuelAt = m.now; }
+    } else {
+      LOG("  fuel: download failed\n");
+    }
+  }
+  if (g_fuelAt && m.now - g_fuelAt < FUEL_MAX_AGE_HOURS * 3600) m.fuelPrice = g_fuel;
   b.clear();
   if (m.newsOk && !m.news.imageId.empty() && online) {
     Buf img;

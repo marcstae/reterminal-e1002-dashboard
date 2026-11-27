@@ -1,10 +1,10 @@
 # reTerminal E1002: Kalender, Wetter und SRF-News auf E-Paper
 
 Eigene Firmware für das **Seeed reTerminal E1002** (ESP32-S3, 7,3" E Ink Spectra 6, 800 × 480, sechs Farben).
-Das Display holt sich alles selbst über das WLAN, zeigt Termine, Wetter und eine aktuelle Schweizer Meldung
-und schläft dazwischen. Ein Laptop ist nicht nötig.
+Das Display holt sich alles selbst über das WLAN, zeigt Termine, Wetter, eine aktuelle Schweizer Meldung
+und den Benzinpreis und schläft dazwischen. Ein Laptop ist nicht nötig.
 
-<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard mit Datum, Wetter, 24-Stunden-Kurve, Terminen und einer SRF-Meldung"></p>
+<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard: links Wetter, 24-Stunden-Kurve und Termine mit Datum, rechts eine SRF-Meldung über die ganze Höhe"></p>
 <p align="center"><sub>Vorschau mit Demo-Daten, gerendert vom selben Code wie auf dem Gerät. Termine und Meldung sind erfunden, das Foto ist ein Kodak-Testbild.</sub></p>
 
 ## Was angezeigt wird
@@ -13,13 +13,17 @@ und schläft dazwischen. Ein Laptop ist nicht nötig.
 
 | | Bereich | Quelle |
 |---|---|---|
-| 1 | Wochentag, Datum, Kalenderwoche | NTP, Zeitzone Europe/Zurich |
-| 2 | Wetter jetzt: Symbol, Temperatur, gefühlt, Max/Min, Regenrisiko, Wind | [Open-Meteo](https://open-meteo.com) (MeteoSwiss ICON-CH im Modellmix), ohne API-Key |
-| 3 | Prognose der nächsten 4 Tage | Open-Meteo |
-| 4 | 24 Stunden: Temperaturkurve, Regenwahrscheinlichkeit, Nacht schattiert | Open-Meteo |
+| 1 | Wetter jetzt: Symbol, Temperatur, gefühlt, Beschreibung, Max/Min, Regenrisiko, Wind | [Open-Meteo](https://open-meteo.com) (MeteoSwiss ICON-CH im Modellmix), ohne API-Key |
+| 2 | Prognose der nächsten 4 Tage | Open-Meteo |
+| 3 | 24 Stunden: Temperaturkurve, Regenwahrscheinlichkeit, Nacht schattiert | Open-Meteo |
+| 4 | Wochentag, Datum, Kalenderwoche als Kopf des heutigen Tages | NTP, Zeitzone Europe/Zurich |
 | 5 | Termine der nächsten 14 Tage, inkl. Serien, ganztägig und mehrtägig | privater iCal-Link (Google Kalender) |
-| 6 | SRF-Meldung mit Bild, Dachzeile, Titel und Lead, rotiert durch die Top 6 | SRF-RSS «Schweiz» |
-| 7 | Ort, Raumklima, Sonnenauf- und -untergang, Akku, Zeitpunkt der Aktualisierung | SHT40-Sensor, Akkuspannung |
+| 6 | SRF-Meldung über die ganze Höhe: Bild, Dachzeile, Titel und Lead, rotiert durch die Top 6. Bleibt Platz, folgen die nächsten Schlagzeilen | SRF-RSS «Schweiz» |
+| 7 | Raumklima, Sonnenauf- und -untergang, Benzinpreis, Akku, Zeitpunkt der Aktualisierung | SHT40-Sensor, [Villoel](https://www.villoel.ch/preise/) (Bleifrei 95), Akkuspannung |
+
+Die Schrift der Meldung passt sich an: Titel und Lead erscheinen so gross, wie sie vollständig Platz haben.
+Bei starkem Frost («-13°», «-12° -15°») werden Temperatur und Prognose eine Stufe kleiner gesetzt,
+damit nichts überlappt.
 
 **Tasten:** rechts oder Mitte zeigt die nächste Meldung und aktualisiert sofort, links zeigt die vorherige Meldung.
 
@@ -41,7 +45,7 @@ tools/flash.sh
 tools/monitor.sh          # Log ansehen (Ctrl+C beendet)
 ```
 
-Ort, News-Feed, Intervall und Nachtpause stehen in [`config.h`](firmware/eink_dashboard/config.h).
+Ort, News-Feed, Benzinpreis-Quelle, Intervall und Nachtpause stehen in [`config.h`](firmware/eink_dashboard/config.h).
 Andere SRF-Feeds: `1646` (News allgemein), `19032223` (Das Neueste).
 
 **Vorschau auf dem Mac**, ohne Gerät und mit demselben Code: `tools/preview.sh --demo` (Demo-Daten) oder
@@ -55,6 +59,8 @@ Andere SRF-Feeds: `1646` (News allgemein), `19032223` (Das Neueste).
   wechselt das Datum. Dazwischen liegt das Gerät im Deep Sleep.
 - **Pro Durchgang** ist das Gerät rund 42 s wach, davon 31 s für den Refresh des Panels (am Gerät gemessen).
   Das WLAN ist in rund 1,6 s verbunden, ab dem zweiten Durchgang ohne Suchlauf (Kanal und Access Point gespeichert).
+- **Benzinpreis:** Er ändert sich selten und wird deshalb nur alle 6 Stunden geladen. Der letzte Wert bleibt
+  über den Deep Sleep erhalten. Gelingt 72 Stunden lang kein Abruf, verschwindet er aus der Fusszeile.
 - **Robust:** HTTPS mit Zertifikatsprüfung. Die letzten erfolgreichen Downloads liegen im Flash-Cache, fehlt das
   Netz, erscheinen sie mit dem Vermerk «Daten alt». Ein Watchdog schickt das Gerät nach 3 Minuten sicher schlafen.
 - **Akku:** Die Schätzung liegt bei rund 6 Wochen pro Ladung, realistisch 1 bis 2 Monate. Sie beruht auf
@@ -157,7 +163,7 @@ die Meldung «Busy Timeout!» im Log ist harmlos.
 firmware/eink_dashboard/      Arduino-Sketch (das kommt aufs Gerät)
   config.h                    Ort, Feed, Intervalle, Nachtpause
   secrets.example.h           Vorlage für secrets.h (WLAN, Kalender-Link)
-  src/core/                   portabler Kern: Layout, iCal-Parser, Wetter, News, Dithering, Fonts
+  src/core/                   portabler Kern: Layout, iCal-Parser, Wetter, News, Benzinpreis, Dithering, Fonts
 host/preview.cpp              Mac-Vorschau und Testwerkzeug mit demselben Kern
 host/demo/                    Demo-Daten für Vorschau und README-Bilder
 tests/                        Kalender-Test und Testkalender
@@ -183,5 +189,6 @@ Alternativ lässt sich die Original-Firmware (SenseCraft HMI) über das Web-Tool
 
 u8g2-Fonts und Glyph-Decoder (BSD-2, olikraus) · stb_image (Public Domain / MIT) · GxEPD2 (GPL-3, ZinggJM) ·
 ArduinoJson (MIT) · Sensirion SHT4x (BSD-3) · Paletten-Messwerte aus paperlesspaper `epdoptimize` (Apache-2.0)
-und den dort referenzierten Messungen · Wetterdaten von Open-Meteo (CC BY 4.0) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
+und den dort referenzierten Messungen · Wetterdaten von Open-Meteo (CC BY 4.0) · Benzinpreis von villoel.ch
+(Angaben ohne Gewähr) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
 (von Kodak zur freien Nutzung freigegeben).

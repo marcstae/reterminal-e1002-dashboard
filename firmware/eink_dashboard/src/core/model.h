@@ -52,7 +52,6 @@ struct Photo {  // decoded RGB888 image (any size, layout crops/scales it)
 
 struct Model {
   time_t now = 0;
-  std::string place = "Windisch";
 
   Weather weather;
 
@@ -63,6 +62,9 @@ struct Model {
   NewsItem news;
   std::vector<std::string> moreHeadlines;
   Photo photo;
+
+  std::string fuelLabel = "Benzin";
+  float fuelPrice = NAN;    // CHF per litre, NAN = unknown
 
   float indoorTemp = NAN, indoorHum = NAN;
   int batteryPct = -1;      // -1 = unknown

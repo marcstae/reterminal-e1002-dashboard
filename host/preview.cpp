@@ -13,6 +13,7 @@
 #include <vector>
 #include "../firmware/eink_dashboard/src/core/canvas.h"
 #include "../firmware/eink_dashboard/src/core/dither.h"
+#include "../firmware/eink_dashboard/src/core/fuel.h"
 #include "../firmware/eink_dashboard/src/core/ics.h"
 #include "../firmware/eink_dashboard/src/core/image.h"
 #include "../firmware/eink_dashboard/src/core/layout.h"
@@ -82,21 +83,21 @@ int main(int argc, char** argv) {
   }
 
   Model m;
-  m.place = PLACE_NAME;
+  m.fuelLabel = FUEL_LABEL;
   m.now = argc > 5 ? (time_t)atoll(argv[5]) : time(nullptr);
 
-  std::string ics, wj, jpg;
+  std::string ics, wj, jpg, fuelHtml;
   if (readFile(dir + "/cal.ics", ics)) {
     time_t from = tu::localMidnight(tu::localDay(m.now));
     m.events = ics::parse(ics.data(), ics.size(), from, from + CAL_DAYS * 86400);
     m.calOk = true;
   }
   if (readFile(dir + "/weather.json", wj)) weather::parse(wj.data(), wj.size(), m.weather);
+  if (readFile(dir + "/fuel.html", fuelHtml)) m.fuelPrice = fuel::parse(fuelHtml.data(), fuelHtml.size(), FUEL_MATCH);
   if (pick >= 0) {
     m.newsOk = true;
     m.news = items[pick];
-    for (int i = 0; i < (int)items.size() && (int)m.moreHeadlines.size() < 3; i++)
-      if (i != pick) m.moreHeadlines.push_back(items[i].title);
+    m.moreHeadlines = news::nextHeadlines(items, pick, NEWS_ROTATE, 3);
   }
   if (readFile(dir + "/photo.jpg", jpg))
     image::decodeJpeg((const uint8_t*)jpg.data(), jpg.size(), m.photo);
@@ -128,6 +129,7 @@ int main(int argc, char** argv) {
     strftime(b, sizeof b, "%a %d.%m %H:%M", &lt);
     printf("  %s %s%s\n", b, e.allDay ? "[ganztags] " : "", e.title.c_str());
   }
+  printf("fuel: %.3f\n", m.fuelPrice);
   if (pick >= 0) printf("news[%d]: %s | %s | img=%s\n", pick, m.news.kicker.c_str(), m.news.title.c_str(), m.news.imageId.c_str());
   image::release(m.photo);
   return 0;

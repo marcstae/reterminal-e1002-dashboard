@@ -66,6 +66,13 @@ std::vector<NewsItem> parseRss(const char* xml, size_t len) {
   return out;
 }
 
+std::vector<std::string> nextHeadlines(const std::vector<NewsItem>& items, int pick, int n, int count) {
+  std::vector<std::string> out;
+  if (n > (int)items.size()) n = (int)items.size();
+  for (int k = 1; k < n && (int)out.size() < count; k++) out.push_back(items[(pick + k) % n].title);
+  return out;
+}
+
 std::string imageUrl(const std::string& id, int width) {
   return "https://www.srf.ch/static/cms/images/" + std::to_string(width) + "ws/" + id + ".jpg";
 }

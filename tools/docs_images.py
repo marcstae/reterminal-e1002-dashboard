@@ -55,21 +55,21 @@ def dashboard():
     # numbered areas
     im = up(look, 2)
     d = ImageDraw.Draw(im, "RGBA")
-    areas = [(1, (4, 4, 196, 188)), (2, (204, 4, 524, 146)), (3, (530, 4, 796, 128)),
-             (4, (206, 149, 786, 192)), (5, (6, 200, 476, 452)), (6, (494, 200, 790, 454)),
-             (7, (4, 456, 796, 479))]
+    # (number, box in panel pixels, badge centre in panel pixels or None = top right corner)
+    areas = [(1, (6, 4, 268, 146), None), (2, (272, 4, 492, 128), (482, 120)),
+             (3, (8, 147, 492, 194), None), (4, (8, 198, 492, 224), (390, 211)),
+             (5, (8, 226, 492, 452), None), (6, (508, 6, 792, 452), None),
+             (7, (4, 457, 796, 479), (500, 468))]
     f = font(30, bold=True)
-    for n, (x0, y0, x1, y1) in areas:
+    for n, (x0, y0, x1, y1), badge in areas:
         d.rounded_rectangle((2 * x0, 2 * y0, 2 * x1, 2 * y1), 10, outline=(42, 120, 214, 255), width=5)
-        cx, cy = 2 * x1 - 26, 2 * y0 + 26
-        if n == 7:
-            cx, cy = 2 * x0 + 900, 2 * y0 + 22
+        cx, cy = (2 * x1 - 26, 2 * y0 + 26) if badge is None else (2 * badge[0], 2 * badge[1])
         d.ellipse((cx - 22, cy - 22, cx + 22, cy + 22), fill=(42, 120, 214, 255))
         d.text((cx, cy + 1), str(n), font=f, fill="white", anchor="mm")
     im.save(os.path.join(IMG, "aufbau.png"), optimize=True)
 
     # what the controller receives vs. what the panel looks like (photo + text detail)
-    box = (560, 225, 720, 330)
+    box = (560, 110, 720, 215)
     a, b = up(native.crop(box), 4), up(look.crop(box), 4)
     W, H, top, gap = a.width, a.height, 56, 24
     out = Image.new("RGB", (2 * W + gap, H + top), SURFACE)
