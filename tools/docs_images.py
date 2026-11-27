@@ -56,10 +56,10 @@ def dashboard():
     im = up(look, 2)
     d = ImageDraw.Draw(im, "RGBA")
     # (number, box in panel pixels, badge centre in panel pixels or None = top right corner)
-    areas = [(1, (6, 4, 268, 146), None), (2, (272, 4, 492, 128), (482, 120)),
-             (3, (8, 147, 492, 194), None), (4, (8, 198, 492, 224), (390, 211)),
-             (5, (8, 226, 492, 452), None), (6, (508, 6, 792, 452), None),
-             (7, (4, 457, 796, 479), (500, 468))]
+    areas = [(1, (2, 2, 496, 110), (300, 60)), (2, (508, 2, 798, 112), None),
+             (3, (2, 114, 496, 172), None), (4, (2, 180, 496, 208), (380, 195)),
+             (5, (2, 208, 496, 452), None), (6, (508, 120, 798, 452), None),
+             (7, (2, 458, 798, 479), (622, 468))]
     f = font(30, bold=True)
     for n, (x0, y0, x1, y1), badge in areas:
         d.rounded_rectangle((2 * x0, 2 * y0, 2 * x1, 2 * y1), 10, outline=(42, 120, 214, 255), width=5)
@@ -69,7 +69,7 @@ def dashboard():
     im.save(os.path.join(IMG, "aufbau.png"), optimize=True)
 
     # what the controller receives vs. what the panel looks like (photo + text detail)
-    box = (560, 110, 720, 215)
+    box = (560, 160, 720, 265)
     a, b = up(native.crop(box), 4), up(look.crop(box), 4)
     W, H, top, gap = a.width, a.height, 56, 24
     out = Image.new("RGB", (2 * W + gap, H + top), SURFACE)

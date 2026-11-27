@@ -43,6 +43,8 @@ struct NewsItem {
   std::string lead;      // teaser text
   std::string imageId;   // SRF image id (e.g. "65bbb6")
   std::string link;
+  std::string guid;      // stable article id ("urn:srf:article:...")
+  time_t published = 0;  // UTC, 0 = unknown
 };
 
 struct Photo {  // decoded RGB888 image (any size, layout crops/scales it)
@@ -60,11 +62,14 @@ struct Model {
 
   bool newsOk = false;
   NewsItem news;
-  std::vector<std::string> moreHeadlines;
   Photo photo;
 
-  std::string fuelLabel = "Benzin";
-  float fuelPrice = NAN;    // CHF per litre, NAN = unknown
+  std::string fuelLabel = "Benzin", fuelStation = "Villoel";
+  float fuelPrice = NAN;    // CHF per litre at the station, NAN = unknown
+  float fuelAvg = NAN;      // Swiss average (TCS), NAN = unknown
+  // is the extra trip to the station worth it? (see fuel::breakEvenLitres)
+  float fuelDetourKm = NAN, fuelL100km = NAN;  // round trip, car's consumption
+  float fuelFillLitres = 50;                   // typical amount per refuel
 
   float indoorTemp = NAN, indoorHum = NAN;
   int batteryPct = -1;      // -1 = unknown

@@ -1,5 +1,9 @@
 #include "news.h"
+#include <stdlib.h>
+#include <string.h>
+#include <algorithm>
 #include "text.h"
+#include "timeutil.h"
 
 namespace news {
 namespace {
@@ -25,6 +29,25 @@ std::string stripTags(const std::string& s) {
     else if (!in) o += c;
   }
   return o;
+}
+
+// RFC 822 date as in RSS: "Fri, 27 Nov 2026 11:55:39 +0100" -> UTC; 0 if unreadable
+time_t rfc822(const std::string& s) {
+  static const char* MON = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  size_t c = s.find(',');
+  const char* p = s.c_str() + (c == std::string::npos ? 0 : c + 1);
+  int d, y, h, mi, sec = 0;
+  char mon[4] = {0}, zone[8] = {0};
+  if (sscanf(p, "%d %3s %d %d:%d:%d %7s", &d, mon, &y, &h, &mi, &sec, zone) < 5) return 0;
+  const char* m = strstr(MON, mon);
+  if (!m || strlen(mon) != 3) return 0;
+  time_t t = tu::utcMake(y, (int)(m - MON) / 3 + 1, d, h, mi, sec);
+  if ((zone[0] == '+' || zone[0] == '-') && strlen(zone) == 5) {
+    int off = atoi(zone + 1);
+    off = (off / 100) * 3600 + (off % 100) * 60;
+    t -= zone[0] == '+' ? off : -off;
+  }
+  return t;
 }
 
 }  // namespace
@@ -53,6 +76,8 @@ std::vector<NewsItem> parseRss(const char* xml, size_t len) {
       n.title = text::sanitize(title);
     }
     n.link = tag(item, "link");
+    n.guid = tag(item, "guid");
+    n.published = rfc822(tag(item, "pubDate"));
     std::string desc = text::sanitize(tag(item, "description"));  // decodes &lt;img ...&gt;
     size_t img = desc.find("/images/");
     size_t ws = img == std::string::npos ? img : desc.find("ws/", img);
@@ -66,11 +91,85 @@ std::vector<NewsItem> parseRss(const char* xml, size_t len) {
   return out;
 }
 
-std::vector<std::string> nextHeadlines(const std::vector<NewsItem>& items, int pick, int n, int count) {
-  std::vector<std::string> out;
-  if (n > (int)items.size()) n = (int)items.size();
-  for (int k = 1; k < n && (int)out.size() < count; k++) out.push_back(items[(pick + k) % n].title);
+uint32_t storyId(const NewsItem& n) {
+  const std::string& key = !n.guid.empty() ? n.guid : !n.link.empty() ? n.link : n.title;
+  uint32_t h = 2166136261u;  // FNV-1a
+  for (unsigned char c : key) { h ^= c; h *= 16777619u; }
+  return h;
+}
+
+std::vector<NewsItem> rank(const std::vector<std::vector<NewsItem>>& feeds, time_t now, int maxAgeHours, int pool) {
+  const float K = 4;  // fusion constant: small = the very top of each feed weighs more
+  struct Cand { NewsItem item; uint32_t id; float score; int first; };
+  std::vector<Cand> cands;
+  int order = 0;
+  for (auto& feed : feeds) {
+    int r = 0;
+    for (auto& n : feed) {
+      if (n.link.find("/news/") == std::string::npos) continue;  // no sport, culture, guides
+      if (maxAgeHours > 0 && n.published && now - n.published > maxAgeHours * 3600) continue;
+      uint32_t id = storyId(n);
+      float s = 1.0f / (K + r++);
+      auto it = std::find_if(cands.begin(), cands.end(), [&](const Cand& c) { return c.id == id; });
+      if (it == cands.end()) cands.push_back({n, id, s, order++});
+      else it->score += s;
+    }
+  }
+  std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+    return a.score != b.score ? a.score > b.score : a.first < b.first;
+  });
+  std::vector<NewsItem> out;
+  for (auto& c : cands) {
+    if ((int)out.size() == pool) break;
+    out.push_back(c.item);
+  }
   return out;
+}
+
+namespace {
+int lastShown(const std::vector<uint32_t>& history, uint32_t id) {  // position, -1 = never
+  for (int k = (int)history.size() - 1; k >= 0; k--)
+    if (history[k] == id) return k;
+  return -1;
+}
+// best-ranked story in [from, to) not shown yet, -1 if none
+int firstNew(const std::vector<NewsItem>& pool, const std::vector<uint32_t>& history, int from, int to) {
+  for (int i = from; i < to && i < (int)pool.size(); i++)
+    if (lastShown(history, storyId(pool[i])) < 0) return i;
+  return -1;
+}
+// story in [from, to) shown longest ago, -1 if the range is empty
+int longestAgo(const std::vector<NewsItem>& pool, const std::vector<uint32_t>& history, int from, int to) {
+  int best = -1, bestSeen = 1 << 30;
+  for (int i = from; i < to && i < (int)pool.size(); i++) {
+    int seen = lastShown(history, storyId(pool[i]));
+    if (seen < bestSeen) { bestSeen = seen; best = i; }
+  }
+  return best;
+}
+}  // namespace
+
+int choose(const std::vector<NewsItem>& pool, const std::vector<uint32_t>& history, bool look, int top) {
+  const int n = (int)pool.size();
+  if (n == 0) return -1;
+  if (top <= 0 || top >= n) top = n;
+  int i;
+  if (look) {
+    if ((i = firstNew(pool, history, 0, 2 * top)) >= 0) return i;
+    return longestAgo(pool, history, 0, top);
+  }
+  if ((i = firstNew(pool, history, top, n)) >= 0) return i;
+  if ((i = longestAgo(pool, history, top, n)) >= 0) return i;
+  return longestAgo(pool, history, 0, n);  // pool not bigger than `top`
+}
+
+bool inWindows(time_t t, const Window* w, int n) {
+  struct tm lt;
+  localtime_r(&t, &lt);
+  int hhmm = lt.tm_hour * 100 + lt.tm_min;
+  for (int i = 0; i < n; i++)
+    if (hhmm >= w[i].from && hhmm < w[i].to) return true;
+  return false;
 }
 
 std::string imageUrl(const std::string& id, int width) {

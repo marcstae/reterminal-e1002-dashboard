@@ -43,14 +43,17 @@ bool httpGet(const String& url, Buf& out, size_t maxBytes) {
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setTimeout(15000);
     http.setUserAgent("eink-dashboard/1.0");
+    // plain "identity": some servers (tcs.ch) answer the default "identity;q=1,chunked;q=0.1,*;q=0" with gzip
+    http.setAcceptEncoding("identity");
     if (!http.begin(client, url)) continue;
     int code = http.GET();
     if (code == HTTP_CODE_OK) {
       BufStream sink(out);
       int n = http.writeToStream(&sink);
       http.end();
-      if (n > 0 && out.len > 0 && out.len <= maxBytes) return true;
-      LOG("  body error %d (%u bytes)\n", n, (unsigned)out.len);
+      bool gzip = out.len >= 2 && out.data[0] == 0x1f && out.data[1] == 0x8b;  // compressed anyway: unusable
+      if (n > 0 && out.len > 0 && out.len <= maxBytes && !gzip) return true;
+      LOG("  body error %d (%u bytes%s)\n", n, (unsigned)out.len, gzip ? ", gzip" : "");
     } else {
       LOG("  HTTP %d\n", code);
       http.end();

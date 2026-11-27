@@ -2,6 +2,7 @@
 //
 // Cycle: wake -> Wi-Fi -> NTP -> download (HTTPS, certificate-checked) -> render ->
 // full refresh -> deep sleep until the next :00/:30 (night pause 23-06, one refresh at 00:00).
+// Every refresh shows a new SRF story: the best-ranked top story not shown yet.
 // Buttons wake the device: right/middle = next story + refresh, left = previous story.
 //
 // Board: "ESP32S3 Dev Module", Flash 32MB, PSRAM OPI, partitions "32M Flash (4.8MB APP/22MB LittleFS)",
@@ -43,13 +44,24 @@ static const int I2C_SDA = 19, I2C_SCL = 20;
 static const int BAT_ADC = 1, BAT_EN = 21;
 
 // ---------------------------------------------------------------- state kept across deep sleep
-RTC_DATA_ATTR int g_rotation = 0;
+// stories shown so far (ids, oldest first) and how far the left button went back in them
+enum { NEWS_NEXT, NEWS_FORWARD, NEWS_BACK };  // what the wake-up asks for (int: Arduino prototypes)
+#define NEWS_HISTORY 48  // about one day of refreshes
+RTC_DATA_ATTR uint32_t g_hist[NEWS_HISTORY];
+RTC_DATA_ATTR int g_histN = 0;
+RTC_DATA_ATTR int g_back = 0;
 RTC_DATA_ATTR int g_failures = 0;
 RTC_DATA_ATTR uint8_t g_bssid[6];
 RTC_DATA_ATTR int32_t g_channel = 0;
 RTC_DATA_ATTR uint32_t g_boots = 0;
-RTC_DATA_ATTR float g_fuel = NAN;     // last fuel price and when it was fetched
+RTC_DATA_ATTR float g_fuel = NAN;     // last station price and when it was fetched
 RTC_DATA_ATTR time_t g_fuelAt = 0;
+// screen care: seconds asleep since the panel last changed, and whether the "battery empty"
+// notice is showing (Seeed: refresh at least daily, clear the screen when the device is not used)
+RTC_DATA_ATTR uint32_t g_quietS = 0;
+RTC_DATA_ATTR bool g_emptyShown = false;
+RTC_DATA_ATTR float g_fuelAvg = NAN;  // Swiss average, date of TCS's row, when it was fetched
+RTC_DATA_ATTR time_t g_fuelAvgDate = 0, g_fuelAvgAt = 0;
 
 SPIClass hspi(HSPI);
 GxEPD2_730c_GDEP073E01 epd(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);
@@ -137,6 +149,7 @@ static void showOnPanel(const uint8_t* px) {
   while (digitalRead(EPD_BUSY) == LOW && millis() - tb < 45000) delay(50);
   epd.hibernate();
   free(packed);
+  g_quietS = 0;
   LOG("panel refreshed in %u ms\n", (unsigned)(millis() - t0));
 }
 
@@ -157,16 +170,22 @@ static time_t nextWake(time_t now) {
   return t;
 }
 
+// seconds = 0: no timer, only a button wakes the device (pause)
 static void sleepFor(uint64_t seconds) {
-  if (seconds < 60) seconds = 60;
-  if (seconds > 12 * 3600) seconds = 12 * 3600;
-  LOG("sleeping %llu s\n", (unsigned long long)seconds);
+  if (seconds) {
+    if (seconds < 60) seconds = 60;
+    if (seconds > 12 * 3600) seconds = 12 * 3600;
+    g_quietS += (uint32_t)seconds;
+    LOG("sleeping %llu s\n", (unsigned long long)seconds);
+  } else {
+    LOG("sleeping until a button is pressed\n");
+  }
   Serial.flush();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   digitalWrite(LED_PIN, HIGH);
   gpio_hold_en((gpio_num_t)LED_PIN);
-  esp_sleep_enable_timer_wakeup(seconds * 1000000ULL);
+  if (seconds) esp_sleep_enable_timer_wakeup(seconds * 1000000ULL);
   uint64_t mask = (1ULL << KEY_RIGHT) | (1ULL << KEY_MIDDLE) | (1ULL << KEY_LEFT);
   for (int p : {KEY_RIGHT, KEY_MIDDLE, KEY_LEFT}) {
     rtc_gpio_pullup_en((gpio_num_t)p);
@@ -177,10 +196,60 @@ static void sleepFor(uint64_t seconds) {
 }
 
 static void watchdogFired(void*) {  // never stay awake longer than ~3 minutes
+  g_quietS += RETRY_MINUTES * 60;
   esp_sleep_enable_timer_wakeup(RETRY_MINUTES * 60 * 1000000ULL);
   esp_sleep_enable_ext1_wakeup((1ULL << KEY_RIGHT) | (1ULL << KEY_MIDDLE) | (1ULL << KEY_LEFT), ESP_EXT1_WAKEUP_ANY_LOW);
   esp_deep_sleep_start();
 }
+
+// true if the button that woke the device is still held after LONG_PRESS_MS
+static bool longPress(int pin) {
+  rtc_gpio_deinit((gpio_num_t)pin);
+  pinMode(pin, INPUT_PULLUP);
+  uint32_t t0 = millis();
+  while (digitalRead(pin) == LOW) {
+    if (millis() - t0 >= LONG_PRESS_MS) return true;
+    delay(20);
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- news
+
+// Timer: a new story. Left button: one step back through the stories already shown,
+// right/middle: forward again, and a new story once back at the newest.
+static void chooseStory(const std::vector<std::vector<NewsItem>>& feeds, const std::vector<NewsItem>& pool,
+                        int move, Model& m) {
+  bool fromHistory = false;
+  if (move == NEWS_BACK && g_histN > 0) { if (g_back < g_histN - 1) g_back++; fromHistory = true; }
+  else if (move == NEWS_FORWARD && g_back > 0) { g_back--; fromHistory = true; }
+  else g_back = 0;
+  if (fromHistory) {
+    uint32_t id = g_hist[g_histN - 1 - g_back];
+    fromHistory = false;
+    for (auto& feed : feeds)
+      for (auto& n : feed)
+        if (!fromHistory && news::storyId(n) == id) { m.news = n; fromHistory = true; }
+    if (!fromHistory) g_back = 0;  // no longer in the feeds
+  }
+  // when someone usually looks (or just pressed a button): the most important story,
+  // otherwise one from rank NEWS_TOP + 1 on, so the important ones are not wasted
+  static const news::Window LOOK[] = NEWS_LOOK_TIMES;
+  bool look = move != NEWS_NEXT || news::inWindows(m.now, LOOK, sizeof LOOK / sizeof LOOK[0]);
+  if (!fromHistory) {
+    int i = news::choose(pool, std::vector<uint32_t>(g_hist, g_hist + g_histN), look, NEWS_TOP);
+    if (i < 0) return;
+    m.news = pool[i];
+    if (g_histN == NEWS_HISTORY) memmove(g_hist, g_hist + 1, sizeof(uint32_t) * --g_histN);
+    g_hist[g_histN++] = news::storyId(m.news);
+  }
+  m.newsOk = true;
+  LOG("  news (%s, %s, %d shown, %d top stories): %s\n", fromHistory ? "back" : "new",
+      look ? "look time" : "in between", g_histN, (int)pool.size(), m.news.title.c_str());
+}
+
+// slowly changing values are fetched again only after `hours` (kept in RTC memory across deep sleep)
+static bool due(time_t now, time_t at, int hours) { return at == 0 || now < at || now - at >= (time_t)hours * 3600; }
 
 // ---------------------------------------------------------------- main
 void setup() {
@@ -198,16 +267,17 @@ void setup() {
   esp_timer_start_once(wd, 180ULL * 1000000ULL);
 
   uint32_t cause = esp_sleep_get_wakeup_causes();
+  int move = NEWS_NEXT, key = -1;
+  bool pause = false;  // a button held for LONG_PRESS_MS
   if (cause & BIT(ESP_SLEEP_WAKEUP_EXT1)) {
     digitalWrite(LED_PIN, LOW);
     uint64_t st = esp_sleep_get_ext1_wakeup_status();
-    g_rotation += (st & (1ULL << KEY_LEFT)) ? -1 : 1;
-  } else if (cause & BIT(ESP_SLEEP_WAKEUP_TIMER)) {
-    g_rotation++;
+    move = (st & (1ULL << KEY_LEFT)) ? NEWS_BACK : NEWS_FORWARD;
+    key = (st & (1ULL << KEY_LEFT)) ? KEY_LEFT : (st & (1ULL << KEY_MIDDLE)) ? KEY_MIDDLE : KEY_RIGHT;
+    pause = longPress(key);
   }
-  if (g_rotation < 0) g_rotation += NEWS_ROTATE * 1000;
-  LOG("\n== eink-dashboard boot %u, wake causes 0x%x, rotation %d, PSRAM %u KB free\n", (unsigned)g_boots,
-      (unsigned)cause, g_rotation, (unsigned)(ESP.getFreePsram() / 1024));
+  LOG("\n== eink-dashboard boot %u, wake causes 0x%x, PSRAM %u KB free\n", (unsigned)g_boots, (unsigned)cause,
+      (unsigned)(ESP.getFreePsram() / 1024));
 
   setenv("TZ", TZ_INFO, 1);
   tzset();
@@ -215,6 +285,10 @@ void setup() {
 
   Model m;
   m.fuelLabel = FUEL_LABEL;
+  m.fuelStation = FUEL_STATION;
+  m.fuelDetourKm = FUEL_DETOUR_KM;
+  m.fuelL100km = FUEL_L100KM;
+  m.fuelFillLitres = FUEL_FILL_LITRES;
   float volts = 0;
   m.batteryPct = batteryPercent(volts);
   readClimate(m.indoorTemp, m.indoorHum);
@@ -223,12 +297,38 @@ void setup() {
   uint8_t* px = (uint8_t*)ps_malloc(Canvas::W * Canvas::H);
   Canvas canvas(px);
 
+  // ---- screen care
+  if (pause) {  // long press: clear the screen and sleep until the next button press
+    LOG("long press: pause with a cleared screen\n");
+    for (int i = 0; i < 3; i++) { digitalWrite(LED_PIN, HIGH); delay(150); digitalWrite(LED_PIN, LOW); delay(150); }
+    layout::renderNotice(canvas, "Pause",
+                         "Das Bild ist gelöscht, damit sich nichts einbrennt. Eine Taste drücken, um wieder zu starten.");
+    showOnPanel(px);
+    uint32_t t0 = millis();  // a still pressed button would wake the chip at once
+    while (digitalRead(key) == LOW && millis() - t0 < 10000) delay(20);
+    sleepFor(0);
+  }
+  // battery almost empty: replace the dashboard before the device dies with it on screen, then
+  // only look at the battery every 2 h (no panel refresh) until it is charged again
+  if (m.batteryPct >= 0 && m.batteryPct <= (g_emptyShown ? BATTERY_EMPTY_PCT + 3 : BATTERY_EMPTY_PCT)) {
+    if (!g_emptyShown) {
+      layout::renderNotice(canvas, "Akku leer",
+                           "Bitte aufladen. Das Bild ist gelöscht, damit sich nichts einbrennt. "
+                           "Nach dem Laden startet das Display von selbst (oder sofort mit einer Taste).");
+      showOnPanel(px);
+      g_emptyShown = true;
+    }
+    sleepFor(2 * 3600);
+  }
+  g_emptyShown = false;
+
   bool online = connectWifi();
   bool timeOk = online ? syncTime() : time(nullptr) > 1735689600;
   if (!online) {
     g_failures++;
     if (g_failures < 3 || !timeOk) {
-      if (g_failures == 3 || g_boots == 1) {
+      // also redraw at least once a day so no image stands for days (screen care)
+      if (g_failures == 3 || g_boots == 1 || g_quietS >= 20 * 3600) {
         layout::renderMessage(canvas, "Keine WLAN-Verbindung",
                               "Das Display konnte sich nicht mit dem WLAN \"" WIFI_SSID "\" verbinden. "
                               "Es versucht es alle paar Minuten erneut. Taste rechts = sofort neu versuchen.");
@@ -257,18 +357,16 @@ void setup() {
   }
   if (cached) m.status = "Daten alt";
 
-  if (fetchCached("news.xml", NEWS_RSS_URL, b, cached)) {
-    std::vector<NewsItem> items = news::parseRss((const char*)b.data, b.len);
-    if (!items.empty()) {
-      int n = (int)items.size() < NEWS_ROTATE ? (int)items.size() : NEWS_ROTATE;
-      m.news = items[g_rotation % n];
-      m.moreHeadlines = news::nextHeadlines(items, g_rotation % n, n, 3);
-      m.newsOk = true;
-      LOG("  news: %s\n", m.news.title.c_str());
-    }
+  {
+    std::vector<std::vector<NewsItem>> feeds;
+    if (fetchCached("news.xml", NEWS_RSS_URL, b, cached)) feeds.push_back(news::parseRss((const char*)b.data, b.len));
+    if (strlen(NEWS_RSS_URL2) && fetchCached("news2.xml", NEWS_RSS_URL2, b, cached))
+      feeds.push_back(news::parseRss((const char*)b.data, b.len));
+    std::vector<NewsItem> pool = news::rank(feeds, m.now, NEWS_MAX_AGE_HOURS, NEWS_POOL);
+    chooseStory(feeds, pool, move, m);
   }
-  // fuel price: changes rarely, so only every FUEL_REFRESH_HOURS (kept in RTC memory across deep sleep)
-  if (online && (g_fuelAt == 0 || m.now - g_fuelAt >= FUEL_REFRESH_HOURS * 3600 || m.now < g_fuelAt)) {
+  // fuel: station price and Swiss average
+  if (online && due(m.now, g_fuelAt, FUEL_REFRESH_HOURS)) {
     uint32_t t0 = millis();
     if (httpGet(FUEL_URL, b, 512 * 1024)) {
       float p = fuel::parse((const char*)b.data, b.len, FUEL_MATCH);
@@ -278,7 +376,22 @@ void setup() {
       LOG("  fuel: download failed\n");
     }
   }
+  if (online && due(m.now, g_fuelAvgAt, FUEL_AVG_REFRESH_HOURS)) {
+    uint32_t t0 = millis();
+    if (httpGet(FUEL_AVG_URL, b, 2 * 1024 * 1024)) {
+      time_t day = 0;
+      float p = fuel::parseTcsAverage((const char*)b.data, b.len, FUEL_MATCH, &day);
+      char d[16] = "-";
+      struct tm lt;
+      if (day && localtime_r(&day, &lt)) strftime(d, sizeof d, "%d.%m.%Y", &lt);
+      LOG("  fuel average: %u bytes in %u ms, %.2f from %s\n", (unsigned)b.len, (unsigned)(millis() - t0), p, d);
+      if (!isnan(p)) { g_fuelAvg = p; g_fuelAvgDate = day; g_fuelAvgAt = m.now; }
+    } else {
+      LOG("  fuel average: download failed\n");
+    }
+  }
   if (g_fuelAt && m.now - g_fuelAt < FUEL_MAX_AGE_HOURS * 3600) m.fuelPrice = g_fuel;
+  if (g_fuelAvgDate && m.now - g_fuelAvgDate < FUEL_AVG_MAX_AGE_DAYS * 86400) m.fuelAvg = g_fuelAvg;
   b.clear();
   if (m.newsOk && !m.news.imageId.empty() && online) {
     Buf img;

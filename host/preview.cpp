@@ -1,8 +1,10 @@
 // Desktop preview: runs the exact firmware rendering code on downloaded data and
 // writes PNGs (native palette + realistic panel look).
 //
-//   preview pick  <datadir> <rotation>            -> prints image URL of the chosen story
-//   preview render <datadir> <out-prefix> <rotation> [now-epoch]
+//   preview pick  <datadir> <refresh> [now-epoch]   -> prints image URL of the chosen story
+//   preview render <datadir> <out-prefix> <refresh> [now-epoch]
+//     <refresh> = 0, 1, 2 ...: the story of that many refreshes (every 30 min up to now) after a fresh start
+//   preview day <datadir> [now-epoch]           -> which story every refresh of that day shows
 //   preview icons <out.png>                       -> sheet of all weather icons
 //   preview ics <file.ics> <from> <to>            -> expanded events (used by tests/test_ics.py)
 #include <stdio.h>
@@ -68,25 +70,55 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  std::string rss;
-  std::vector<NewsItem> items;
-  if (readFile(dir + "/news.xml", rss)) items = news::parseRss(rss.data(), rss.size());
-  int rotation = atoi(mode == "pick" ? argv[3] : (argc > 4 ? argv[4] : "0"));
-  int pick = -1;
-  if (!items.empty()) {
-    int n = (int)items.size() < NEWS_ROTATE ? (int)items.size() : NEWS_ROTATE;
-    pick = rotation % n;
+  // news: same ranking and selection as the firmware, `refresh` picks after a fresh start
+  bool pickMode = mode == "pick", dayMode = mode == "day";
+  int refresh = atoi(pickMode ? argv[3] : (argc > 4 ? argv[4] : "0"));
+  const char* nowArg = dayMode ? (argc > 3 ? argv[3] : nullptr)
+                       : pickMode ? (argc > 4 ? argv[4] : nullptr) : (argc > 5 ? argv[5] : nullptr);
+  time_t now = nowArg ? (time_t)atoll(nowArg) : time(nullptr);
+  std::vector<std::vector<NewsItem>> feeds;
+  for (const char* f : {"/news.xml", "/news2.xml"}) {
+    std::string rss;
+    if (readFile(dir + f, rss)) feeds.push_back(news::parseRss(rss.data(), rss.size()));
   }
-  if (mode == "pick") {
-    if (pick >= 0 && !items[pick].imageId.empty()) printf("%s\n", news::imageUrl(items[pick].imageId).c_str());
+  std::vector<NewsItem> pool = news::rank(feeds, now, NEWS_MAX_AGE_HOURS, NEWS_POOL);
+  static const news::Window LOOK[] = NEWS_LOOK_TIMES;
+  const int nLook = sizeof LOOK / sizeof LOOK[0];
+  std::vector<uint32_t> hist;
+  int pick = -1;
+  if (dayMode) {  // the refreshes of one day as the firmware schedules them: 00:00, then 06:00 ... 22:30
+    time_t day0 = tu::localMidnight(tu::localDay(now));
+    std::vector<time_t> times = {day0};
+    for (int h = NIGHT_TO_HOUR * 2; h < NIGHT_FROM_HOUR * 2; h++) times.push_back(day0 + h * 1800);
+    for (time_t t : times) {
+      bool look = news::inWindows(t, LOOK, nLook);
+      int i = news::choose(pool, hist, look, NEWS_TOP);
+      if (i < 0) break;
+      hist.push_back(news::storyId(pool[i]));
+      printf("%s  %-10s Rang %2d  %s\n", tu::hhmm(t).c_str(), look ? "Hauptzeit" : "dazwischen", i + 1,
+             pool[i].title.c_str());
+    }
+    return 0;
+  }
+  for (int k = 0; k <= refresh && !pool.empty(); k++) {
+    time_t t = now - (time_t)(refresh - k) * 1800;
+    pick = news::choose(pool, hist, news::inWindows(t, LOOK, nLook), NEWS_TOP);
+    hist.push_back(news::storyId(pool[pick]));
+  }
+  if (pickMode) {
+    if (pick >= 0 && !pool[pick].imageId.empty()) printf("%s\n", news::imageUrl(pool[pick].imageId).c_str());
     return 0;
   }
 
   Model m;
   m.fuelLabel = FUEL_LABEL;
-  m.now = argc > 5 ? (time_t)atoll(argv[5]) : time(nullptr);
+  m.fuelStation = FUEL_STATION;
+  m.fuelDetourKm = FUEL_DETOUR_KM;
+  m.fuelL100km = FUEL_L100KM;
+  m.fuelFillLitres = FUEL_FILL_LITRES;
+  m.now = now;
 
-  std::string ics, wj, jpg, fuelHtml;
+  std::string ics, wj, jpg, fuelHtml, avgHtml;
   if (readFile(dir + "/cal.ics", ics)) {
     time_t from = tu::localMidnight(tu::localDay(m.now));
     m.events = ics::parse(ics.data(), ics.size(), from, from + CAL_DAYS * 86400);
@@ -94,10 +126,14 @@ int main(int argc, char** argv) {
   }
   if (readFile(dir + "/weather.json", wj)) weather::parse(wj.data(), wj.size(), m.weather);
   if (readFile(dir + "/fuel.html", fuelHtml)) m.fuelPrice = fuel::parse(fuelHtml.data(), fuelHtml.size(), FUEL_MATCH);
+  if (readFile(dir + "/fuel_avg.html", avgHtml)) {
+    time_t day = 0;
+    float avg = fuel::parseTcsAverage(avgHtml.data(), avgHtml.size(), FUEL_MATCH, &day);
+    if (day && m.now - day < FUEL_AVG_MAX_AGE_DAYS * 86400) m.fuelAvg = avg;
+  }
   if (pick >= 0) {
     m.newsOk = true;
-    m.news = items[pick];
-    m.moreHeadlines = news::nextHeadlines(items, pick, NEWS_ROTATE, 3);
+    m.news = pool[pick];
   }
   if (readFile(dir + "/photo.jpg", jpg))
     image::decodeJpeg((const uint8_t*)jpg.data(), jpg.size(), m.photo);
@@ -129,7 +165,8 @@ int main(int argc, char** argv) {
     strftime(b, sizeof b, "%a %d.%m %H:%M", &lt);
     printf("  %s %s%s\n", b, e.allDay ? "[ganztags] " : "", e.title.c_str());
   }
-  printf("fuel: %.3f\n", m.fuelPrice);
+  printf("fuel: %.3f, Swiss average %.2f\n", m.fuelPrice, m.fuelAvg);
+  printf("top stories: %zu\n", pool.size());
   if (pick >= 0) printf("news[%d]: %s | %s | img=%s\n", pick, m.news.kicker.c_str(), m.news.title.c_str(), m.news.imageId.c_str());
   image::release(m.photo);
   return 0;

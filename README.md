@@ -1,10 +1,10 @@
 # reTerminal E1002: Kalender, Wetter und SRF-News auf E-Paper
 
 Eigene Firmware für das **Seeed reTerminal E1002** (ESP32-S3, 7,3" E Ink Spectra 6, 800 × 480, sechs Farben).
-Das Display holt sich alles selbst über das WLAN, zeigt Termine, Wetter, eine aktuelle Schweizer Meldung
-und den Benzinpreis und schläft dazwischen. Ein Laptop ist nicht nötig.
+Das Display holt sich alles selbst über das WLAN, zeigt Termine, Wetter, bei jedem Refresh eine neue
+SRF-Top-Meldung und den Benzinpreis und schläft dazwischen. Ein Laptop ist nicht nötig.
 
-<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard: links Wetter, 24-Stunden-Kurve und Termine mit Datum, rechts eine SRF-Meldung über die ganze Höhe"></p>
+<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard: oben links Wetter jetzt und die nächsten 24 Stunden, oben rechts 4 Tage, darunter links Termine und rechts eine SRF-Meldung"></p>
 <p align="center"><sub>Vorschau mit Demo-Daten, gerendert vom selben Code wie auf dem Gerät. Termine und Meldung sind erfunden, das Foto ist ein Kodak-Testbild.</sub></p>
 
 ## Was angezeigt wird
@@ -13,19 +13,43 @@ und den Benzinpreis und schläft dazwischen. Ein Laptop ist nicht nötig.
 
 | | Bereich | Quelle |
 |---|---|---|
-| 1 | Wetter jetzt: Symbol, Temperatur, gefühlt, Beschreibung, Max/Min, Regenrisiko, Wind | [Open-Meteo](https://open-meteo.com) (MeteoSwiss ICON-CH im Modellmix), ohne API-Key |
-| 2 | Prognose der nächsten 4 Tage | Open-Meteo |
-| 3 | 24 Stunden: Temperaturkurve, Regenwahrscheinlichkeit, Nacht schattiert | Open-Meteo |
+| 1 | Wetter jetzt: Symbol, Temperatur, gefühlt, Beschreibung; daneben heute Max, Min, Regenrisiko und Wind als beschriftete Liste | [Open-Meteo](https://open-meteo.com) (MeteoSwiss ICON-CH im Modellmix), ohne API-Key |
+| 2 | Prognose der nächsten 4 Tage: Max/Min und Regenrisiko, in jeder Spalte gleich aufgebaut | Open-Meteo |
+| 3 | 24 Stunden: Temperaturkurve, Regenwahrscheinlichkeit, Nacht minutengenau schattiert, an ihren Rändern Sonnenunter- und -aufgang | Open-Meteo |
 | 4 | Wochentag, Datum, Kalenderwoche als Kopf des heutigen Tages | NTP, Zeitzone Europe/Zurich |
 | 5 | Termine der nächsten 14 Tage, inkl. Serien, ganztägig und mehrtägig | privater iCal-Link (Google Kalender) |
-| 6 | SRF-Meldung über die ganze Höhe: Bild, Dachzeile, Titel und Lead, rotiert durch die Top 6. Bleibt Platz, folgen die nächsten Schlagzeilen | SRF-RSS «Schweiz» |
-| 7 | Raumklima, Sonnenauf- und -untergang, Benzinpreis, Akku, Zeitpunkt der Aktualisierung | SHT40-Sensor, [Villoel](https://www.villoel.ch/preise/) (Bleifrei 95), Akkuspannung |
+| 6 | SRF-Meldung: Bild, Dachzeile, Titel und Lead, bei jedem Refresh eine neue Top-Meldung (siehe unten) | SRF-RSS «Schweiz» und SRF-News-Startseite |
+| 7 | Raumklima, Benzinpreis (Bleifrei 95) bei Villoel und im Schweizer Durchschnitt, ob sich die Fahrt zu Villoel lohnt, Akku, Zeitpunkt der Aktualisierung | SHT40-Sensor, [Villoel](https://www.villoel.ch/preise/), [TCS](https://www.tcs.ch/de/camping-reisen/reiseinformationen/wissenswertes/fahrkosten-gebuehren/benzinpreise-schweiz.php), Akkuspannung |
 
-Die Schrift der Meldung passt sich an: Titel und Lead erscheinen so gross, wie sie vollständig Platz haben.
+Das Raster: oben das Wetter über die ganze Breite (links heute, rechts die nächsten Tage), darunter links die
+Termine ab «Heute» und rechts die Meldung. Die Schrift der Meldung passt sich an: Titel und Lead erscheinen so
+gross, wie sie vollständig Platz haben, dafür wird das Foto bei Bedarf etwas flacher zugeschnitten.
 Bei starkem Frost («-13°», «-12° -15°») werden Temperatur und Prognose eine Stufe kleiner gesetzt,
 damit nichts überlappt.
 
-**Tasten:** rechts oder Mitte zeigt die nächste Meldung und aktualisiert sofort, links zeigt die vorherige Meldung.
+**Welche Meldung erscheint?** Beide SRF-Feeds sind redaktionell sortiert, das Wichtigste steht oben. Die Firmware
+führt sie zu einer Rangliste zusammen (Reciprocal Rank Fusion: was in beiden Feeds weit oben steht, kommt zuerst)
+und berücksichtigt nur News-Artikel der letzten 36 Stunden, davon die besten 24. Bei jedem Refresh erscheint eine
+Meldung, die noch nicht gezeigt wurde, abgestimmt auf die Tageszeit:
+
+- **Wenn ihr meistens hinschaut** (6:30–8:30, 11:30–13:00, 16:00–23:00, in `config.h` einstellbar) oder eine Taste
+  drückt: die wichtigste noch nicht gezeigte Meldung unter den Top 16. Sind alle gezeigt, lieber eine Top-8-Meldung
+  wiederholen, die am längsten nicht mehr dran war, als eine schwache zu zeigen.
+- **Dazwischen:** Meldungen ab Rang 9, damit die wichtigen nicht verpuffen, wenn niemand hinschaut.
+
+`host/build/preview day host/demo` (oder ein Ordner mit echten Feeds) simuliert einen ganzen Tag und zeigt, welche Meldung bei welchem Refresh erscheint.
+
+**Lohnt sich die Fahrt zu Villoel?** Hin und zurück sind es 13 km, das Auto braucht 11,37 l/100 km, also
+kostet die Fahrt rund 1,5 l Benzin. Die Firmware rechnet aus, ab wie vielen getankten Litern der tiefere Preis
+gegenüber dem Schweizer Durchschnitt diese Fahrt bezahlt, und zeigt das Ergebnis in der Fusszeile:
+grün mit Häkchen («Hinfahren lohnt ab 33 l»), wenn das bei einer üblichen Tankfüllung von 50 l erreicht wird,
+sonst rot mit Kreuz («lohnt erst ab 130 l» oder «lohnt nicht»). Strecke, Verbrauch und Tankmenge stehen in
+`config.h`. Für die nächstgelegene Tankstelle (Sonnenland Windisch) gibt es keine abrufbaren Preise, deshalb
+dient der Schweizer Durchschnitt als Vergleich.
+
+**Tasten:** rechts oder Mitte zeigt die nächste Meldung und aktualisiert sofort, links blättert zurück durch die
+bereits gezeigten Meldungen. **Eine Taste 5 Sekunden halten** (die LED blinkt dreimal): Pause, das Bild wird gelöscht
+und das Gerät schläft, bis wieder eine Taste gedrückt wird, z. B. für die Ferien.
 
 ## Schnellstart
 
@@ -46,7 +70,7 @@ tools/monitor.sh          # Log ansehen (Ctrl+C beendet)
 ```
 
 Ort, News-Feed, Benzinpreis-Quelle, Intervall und Nachtpause stehen in [`config.h`](firmware/eink_dashboard/config.h).
-Andere SRF-Feeds: `1646` (News allgemein), `19032223` (Das Neueste).
+Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223` (Das Neueste, nach Zeit statt Wichtigkeit sortiert).
 
 **Vorschau auf dem Mac**, ohne Gerät und mit demselben Code: `tools/preview.sh --demo` (Demo-Daten) oder
 `tools/preview.sh` (live). Das Ergebnis liegt in `host/build/preview_look.png`.
@@ -59,8 +83,15 @@ Andere SRF-Feeds: `1646` (News allgemein), `19032223` (Das Neueste).
   wechselt das Datum. Dazwischen liegt das Gerät im Deep Sleep.
 - **Pro Durchgang** ist das Gerät rund 42 s wach, davon 31 s für den Refresh des Panels (am Gerät gemessen).
   Das WLAN ist in rund 1,6 s verbunden, ab dem zweiten Durchgang ohne Suchlauf (Kanal und Access Point gespeichert).
-- **Benzinpreis:** Er ändert sich selten und wird deshalb nur alle 6 Stunden geladen. Der letzte Wert bleibt
-  über den Deep Sleep erhalten. Gelingt 72 Stunden lang kein Abruf, verschwindet er aus der Fusszeile.
+- **Benzinpreis:** Er ändert sich selten. Der Villoel-Preis wird deshalb nur alle 6 Stunden geladen, der
+  Schweizer Durchschnitt des TCS (aktualisiert alle 1 bis 3 Wochen) alle 12 Stunden. Die letzten Werte bleiben über
+  den Deep Sleep erhalten. Der Villoel-Preis verschwindet nach 72 Stunden ohne erfolgreichen Abruf, der Durchschnitt,
+  wenn die neueste TCS-Zeile älter als 45 Tage ist.
+- **Displaypflege** nach den Hinweisen von Seeed (kein Bild länger als einen Tag stehen lassen, bei längerem
+  Nichtgebrauch löschen, selten auffrischen): Im Normalbetrieb wird alle 30 Minuten und um Mitternacht neu
+  gezeichnet. Ohne WLAN wird spätestens nach 20 Stunden neu gezeichnet. Sinkt der Akku auf 5 %, ersetzt ein fast
+  leerer Bildschirm «Akku leer» das Dashboard, bevor das Gerät ausgeht; danach prüft es nur alle 2 Stunden den Akku,
+  ohne das Display aufzufrischen, und startet nach dem Laden von selbst. Dazu kommt die Pause per langem Tastendruck.
 - **Robust:** HTTPS mit Zertifikatsprüfung. Die letzten erfolgreichen Downloads liegen im Flash-Cache, fehlt das
   Netz, erscheinen sie mit dem Vermerk «Daten alt». Ein Watchdog schickt das Gerät nach 3 Minuten sicher schlafen.
 - **Akku:** Die Schätzung liegt bei rund 6 Wochen pro Ladung, realistisch 1 bis 2 Monate. Sie beruht auf
@@ -107,25 +138,34 @@ obwohl dieser auf dem Panel deutlich zu hell und zu blass ist.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | Der iCal-Parser der Firmware gegen die Referenz [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events): 105 Fenster zu 14 Tagen, jeder Termin mit Start, Ende, «ganztags» und Titel. Die [Testdaten](tests/data/recurring.ics) decken täglich, wöchentlich, monatlich und jährlich ab, mit INTERVAL, COUNT, UNTIL, BYDAY (auch «letzter Freitag»), BYMONTHDAY, BYMONTH, EXDATE, verschobene und abgesagte Einzeltermine, Sommerzeitwechsel, DURATION, gefaltete Zeilen und Umlaute. | 730 Vergleiche, **0 Abweichungen** |
 | gleicher Test mit dem echten Google-Kalender | 2024 bis 2027, 209 Fenster (die Kalenderdaten sind nicht im Repo) | 402 Vergleiche, **0 Abweichungen** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Der portable Kern mit AddressSanitizer und UndefinedBehaviorSanitizer: Zeilenumbruch, Kalenderwoche, Datum der Meldungen, Rangliste und Auswahl der Meldungen (Hauptzeit, dazwischen, alles gezeigt), Benzin-Parser und Lohnt-sich-Rechnung sowie 35 Bildschirmzustände: ohne Wetter, News oder Kalender, Foto 1×1, alle Werte leer, −24° und 38°, Akku leer, überlange Texte, 30 Termine, verschiedene Tageszeiten | 96 Prüfungen, **0 Fehler**, keine Speicherfehler |
 | [`tools/dither_eval.py`](tools/dither_eval.py) | Dithering-Varianten auf 13 SRF-Newsbildern und 25 freien Kodak-Testbildern, jeweils mit synthetischem Farbkeil | gleiche Rangfolge, siehe oben |
-| am Gerät | Kaltstart, Aufwachen per Timer, schnelles Wiederverbinden, Rotation der Meldungen, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
+| am Gerät | Kaltstart, Aufwachen per Timer, schnelles Wiederverbinden, Wechsel der Meldungen, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
+
+Ein Durchgang auf dem Gerät nach dem Flashen («HTTP -11»: Zeitüberschreitung beim TCS, der zweite Versuch klappt):
 
 ```text
-== eink-dashboard boot 2, wake causes 0x10, rotation 1, PSRAM 8188 KB free
-battery 4.15 V (100%), indoor 25.9 C / 46 %
-Wi-Fi ok (fast, ch 1, -47 dBm) in 1602 ms
-  weather.json: 2565 bytes in 2473 ms
-  cal.ics: 80208 bytes in 2190 ms
+== eink-dashboard boot 1, wake causes 0x1, PSRAM 8188 KB free
+battery 4.10 V (94%), indoor 23.8 C / 41 %
+Wi-Fi ok (scan, ch 1, -48 dBm) in 1601 ms
+  weather.json: 2564 bytes in 2452 ms
+  cal.ics: 81652 bytes in 2341 ms
   calendar: 8 occurrences in the next 14 days
-  news.xml: 35578 bytes in 2787 ms
-rendered in 1462 ms
-panel refreshed in 31108 ms
-sleeping 1753 s
+  news.xml: 35740 bytes in 2686 ms
+  news2.xml: 45037 bytes in 2717 ms
+  news (new, in between, 1 shown, 24 top stories): Kanton verlangt: Der Blitzer in Baden muss abgeschaltet werden
+  fuel: 23920 bytes in 1692 ms, Bleifrei 95 1.750
+  HTTP -11
+  fuel average: 469266 bytes in 20416 ms, 1.83 from 24.11.2026
+rendered in 1231 ms
+panel refreshed in 29259 ms
+sleeping 1553 s
 ```
 
 ```bash
 pip install -r tools/requirements.txt
 python3 tests/test_ics.py                         # Kalender-Test (oder --ics eigener.ics)
+tools/test_core.sh                                # Grenzfälle des Kerns, Bilder in host/build/test_core
 python3 tools/dither_eval.py table --imgs DIR      # Dithering-Messung auf eigenen Bildern
 python3 tools/docs_images.py                      # alle Bilder in diesem README neu erzeugen
 ```
@@ -166,8 +206,8 @@ firmware/eink_dashboard/      Arduino-Sketch (das kommt aufs Gerät)
   src/core/                   portabler Kern: Layout, iCal-Parser, Wetter, News, Benzinpreis, Dithering, Fonts
 host/preview.cpp              Mac-Vorschau und Testwerkzeug mit demselben Kern
 host/demo/                    Demo-Daten für Vorschau und README-Bilder
-tests/                        Kalender-Test und Testkalender
-tools/                        flashen, Log, Vorschau, Dithering-Messung, README-Bilder, Flash-Backup
+tests/                        Kalender-Test, Grenzfall-Test des Kerns, Testkalender
+tools/                        flashen, Log, Vorschau, Kern-Test, Dithering-Messung, README-Bilder, Flash-Backup
 docs/img, docs/logs           Bilder und Messprotokolle
 ```
 </details>
@@ -190,5 +230,5 @@ Alternativ lässt sich die Original-Firmware (SenseCraft HMI) über das Web-Tool
 u8g2-Fonts und Glyph-Decoder (BSD-2, olikraus) · stb_image (Public Domain / MIT) · GxEPD2 (GPL-3, ZinggJM) ·
 ArduinoJson (MIT) · Sensirion SHT4x (BSD-3) · Paletten-Messwerte aus paperlesspaper `epdoptimize` (Apache-2.0)
 und den dort referenzierten Messungen · Wetterdaten von Open-Meteo (CC BY 4.0) · Benzinpreis von villoel.ch
-(Angaben ohne Gewähr) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
+und Schweizer Durchschnitt vom TCS (Angaben ohne Gewähr) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
 (von Kodak zur freien Nutzung freigegeben).

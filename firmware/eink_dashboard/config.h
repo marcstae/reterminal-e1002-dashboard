@@ -10,19 +10,43 @@
 #define NTP_1 "ch.pool.ntp.org"
 #define NTP_2 "time.google.com"
 
-// SRF News "Schweiz" (Inland). Alternatives: 1646 = News allgemein, 19032223 = Das Neueste
+// SRF News: "Schweiz" (Inland) plus the SRF News front page, both in editorial order.
+// A new story every refresh, chosen by rank and by the time of day (see news::rank / choose).
+// NEWS_RSS_URL2 "" = Swiss news only. Other feeds: 19032223 = Das Neueste (by time, not importance)
 #define NEWS_RSS_URL "https://www.srf.ch/news/bnf/rss/1890"
-#define NEWS_ROTATE 6          // rotate the featured story through the top N items
+#define NEWS_RSS_URL2 "https://www.srf.ch/news/bnf/rss/1646"
+#define NEWS_POOL 24           // only the 24 best-ranked stories count as "top"
+#define NEWS_MAX_AGE_HOURS 36  // ... and only if published within the last 36 hours
+// When you usually look at the display (local time HHMM, from-to). A refresh in these times
+// shows the most important story not shown yet; a refresh outside keeps the NEWS_TOP best for
+// later and takes the next ones. A button press always counts as looking.
+#define NEWS_LOOK_TIMES {{630, 830}, {1130, 1300}, {1600, 2300}}
+#define NEWS_TOP 8
 
-// Fuel price in the footer: the number after FUEL_MATCH on the station's price page
+// Fuel prices in the footer: "Benzin: Villoel 1.75, Ø Schweiz 1.83 Fr./l"
+// station: the number after FUEL_MATCH on its price page
 #define FUEL_URL "https://www.villoel.ch/preise/"
 #define FUEL_MATCH "Bleifrei 95"
 #define FUEL_LABEL "Benzin"
+#define FUEL_STATION "Villoel"
 #define FUEL_REFRESH_HOURS 6   // prices change rarely, so fetch only every few hours
-#define FUEL_MAX_AGE_HOURS 72  // hide the price if no update succeeded for this long
+#define FUEL_MAX_AGE_HOURS 72  // hide a price if no update succeeded for this long
+// Swiss average: TCS table "Entwicklung des durchschnittlichen Benzinpreises" (updated every 1-3 weeks)
+#define FUEL_AVG_URL "https://www.tcs.ch/de/camping-reisen/reiseinformationen/wissenswertes/fahrkosten-gebuehren/benzinpreise-schweiz.php"
+#define FUEL_AVG_REFRESH_HOURS 12
+#define FUEL_AVG_MAX_AGE_DAYS 45  // hide the average if TCS's newest row is older than this
+// Does the trip to the station pay off compared to the Swiss average? Green if the litres needed
+// to make up for the trip's fuel are at most FUEL_FILL_LITRES, red otherwise.
+#define FUEL_DETOUR_KM 13.0     // there and back, extra compared to the nearest station
+#define FUEL_L100KM 11.37       // the car's average consumption
+#define FUEL_FILL_LITRES 50     // typical amount per refuel (Volvo V70, tank about 60 l, refuelled at reserve)
 
 #define CAL_DAYS 14            // how far ahead to look for events
 #define REFRESH_MINUTES 30     // update cadence during the day (aligned to :00 / :30)
 #define NIGHT_FROM_HOUR 23     // no refresh between 23:xx ...
 #define NIGHT_TO_HOUR 6        // ... and 06:00
 #define RETRY_MINUTES 5        // after a failed Wi-Fi attempt
+
+// Screen care (Seeed: refresh at least once a day, clear the screen when the device is not used)
+#define BATTERY_EMPTY_PCT 5    // at or below: replace the dashboard by a blank "battery empty" notice
+#define LONG_PRESS_MS 5000     // hold any button this long: pause with a cleared screen
