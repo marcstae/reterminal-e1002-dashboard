@@ -1,4 +1,4 @@
-// Draws the dashboard (weather, 24h chart, forecast, calendar with date, SRF news, footer).
+// Draws the dashboard: rounded tiles on black (date, weather, 24 h, agenda, 4 days, SRF story, fuel) and a status line.
 #pragma once
 #include "canvas.h"
 #include "model.h"

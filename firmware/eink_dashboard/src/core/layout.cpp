@@ -14,23 +14,21 @@ namespace layout {
 namespace {
 
 // ---------------------------------------------------------------- geometry
-// Two columns above a full-width footer, weather across the top of both:
-//   left  (LEFT_X .. LEFT_X1): today - weather now, the next 24 h, then the calendar
-//   right (RIGHT_X .. 800-M) : the next 4 days, then one SRF story
-const int M = 8;                        // outer margin left / top / right (bottom: footer)
-const int TOP = M;                      // top of the weather band
-const int FOOT_Y = 456;                 // footer line
-const int LEFT_X = M, LEFT_X1 = 490;    // left column
-const int RIGHT_X = 514, RIGHT_W = 800 - M - RIGHT_X;
-const int RULE_X = (LEFT_X1 + RIGHT_X) / 2;  // column rule, centred in the gutter
-const int STATS_X = 334;                // max / min / rain / wind list, right part of "now"
-const int CHART_Y0 = TOP + 110, CHART_Y1 = TOP + 146;  // 24-h chart (hour labels below)
-const int WX_H = CHART_Y1 + 23;         // rule under the weather on the left (air below the hour labels)
-const int CAL_Y = WX_H + 9;             // calendar start
-const int FC_H = CHART_Y0 - 2;          // rule under the forecast on the right, level with the chart
-const int NEWS_Y = FC_H + 12;           // SRF story start
-const int PHOTO_H = RIGHT_W * 9 / 16;   // SRF teaser images are 16:9 ...
-const int PHOTO_MIN = 120;              // ... cropped flatter (down to this) if the text needs room
+// Rounded tiles on black (a "bento" grid), 8 px outer margin and gutters:
+//   date | weather now          | SRF story (photo, kicker, title, lead)
+//   next 24 hours               |
+//   agenda          | next days | fuel (green / red: does the trip pay off?)
+//   status line on black: indoor climate, data state, battery, time of the update
+const int M = 8, G = 8;                  // outer margin, gutter
+const int R_TILE = 10;                   // tile corner radius
+const int ROW1_Y = M, ROW1_H = 124;      // date, weather now
+const int ROW2_Y = ROW1_Y + ROW1_H + G, ROW2_H = 82;  // 24-hour chart
+const int ROW3_Y = ROW2_Y + ROW2_H + G, ROW3_H = 222;  // agenda, next days
+const int LEFT_X1 = 512;                 // right edge of the left tiles
+const int NEWS_X = LEFT_X1 + G, NEWS_W = 800 - M - NEWS_X;
+const int NEWS_H = 364;                  // SRF tile, the fuel tile below fills the rest
+const int DATE_W = 132;
+const int STATUS_Y = 472;                // baseline of the status line
 
 // fonts
 #define F_TINY u8g2_font_helvR08_tf
@@ -44,6 +42,7 @@ const int PHOTO_MIN = 120;              // ... cropped flatter (down to this) if
 #define F_HEAD u8g2_font_fub17_tf
 #define F_BIG u8g2_font_logisoso58_tf
 #define F_BIG_S u8g2_font_logisoso46_tf
+#define F_BIG_XS u8g2_font_logisoso38_tf
 
 std::string fmt(const char* f, double v) {
   char b[32];
@@ -261,95 +260,7 @@ void windGlyph(Canvas& c, float x, float y, float s, uint8_t col) {
   c.thickLine(x, y - s * 0.45f, x + s * 0.95f, y - s * 0.45f, t, col);
   c.thickLine(x, y - s * 0.15f, x + s * 0.55f, y - s * 0.15f, t, col);
 }
-void battery(Canvas& c, int x, int y, int pct, bool usb) {  // y = baseline, 22x11
-  c.rect(x, y - 10, 20, 11, C_BLACK);
-  c.fillRect(x + 20, y - 7, 2, 5, C_BLACK);
-  if (pct >= 0) {
-    int w = (int)lroundf(16 * pct / 100.0f);
-    c.fillRect(x + 2, y - 8, w, 7, pct <= 15 ? C_RED : (pct <= 35 ? C_YELLOW : C_GREEN));
-  }
-  if (usb) {
-    float p[] = {x + 11.f, y - 12.f, x + 6.f, y - 4.f, x + 10.f, y - 4.f, x + 9.f, y + 2.f, x + 15.f, y - 6.f, x + 11.f, y - 6.f};
-    c.fillPolygon(p, 6, C_BLACK);
-  }
-}
-
-// ---------------------------------------------------------------- sections
-// current conditions: icon, temperature, feels-like, description; to the right a list of
-// today's max / min / rain chance and the wind, label left, value right-aligned
-void drawNow(Canvas& c, const Model& m, int x0, int x1) {
-  const Weather& w = m.weather;
-  icon(c, w.code, w.isDay, x0 + 38, TOP + 42, 76);
-  int tx = x0 + 84, tEnd = STATS_X - 14;
-  // temperature with the feels-like value beside it; a size smaller for "-13°" so both fit
-  std::string t = deg(w.temp), feels = deg(w.feels);
-  int fw = std::max(text::width(F_SMALL, "gefühlt"), text::width(F_TEXT_B, feels));
-  const uint8_t* tf = tx + text::width(F_BIG, t) + 6 + fw <= tEnd ? F_BIG : F_BIG_S;
-  int tw = text::draw(c, tf, tx, TOP + 68, t, C_BLACK);
-  text::draw(c, F_SMALL, tx + tw + 6, TOP + 28, "gefühlt", C_BLACK);
-  text::draw(c, F_TEXT_B, tx + tw + 6, TOP + 50, feels, C_BLACK);
-  // description under the temperature; if too long there, it starts under the icon instead
-  std::string desc = weather::describe(w.code, w.isDay);
-  int dx = text::width(F_TEXT_B, desc) <= tEnd - tx ? tx : x0 + 4;
-  const uint8_t* df = text::width(F_TEXT_B, desc) <= tEnd - dx ? F_TEXT_B : F_BODY_B;
-  text::draw(c, df, dx, TOP + 94, text::ellipsize(df, desc, tEnd - dx), C_BLACK);
-
-  // today: label left, value right-aligned
-  const WeatherDay* d = w.days.empty() ? nullptr : &w.days[0];
-  struct Row { const char* label; std::string value; };
-  Row rows[] = {{"Max", d ? deg(d->tmax) : "-"},
-                {"Min", d ? deg(d->tmin) : "-"},
-                {"Regen", d && !isnan(d->pop) ? fmt("%.0f%%", d->pop) : "-"},
-                {"Wind", isnan(w.wind) ? "-" : fmt("%.0f km/h", w.wind)}};
-  for (int i = 0; i < 4; i++) {
-    int y = TOP + 22 + 22 * i, gx = STATS_X;
-    if (i == 0) arrowUp(c, gx + 1, y - 1, 10, C_RED);
-    if (i == 1) arrowDown(c, gx + 1, y - 1, 10, C_BLUE);
-    if (i == 2) dropGlyph(c, gx, y + 1, 13, C_BLUE);
-    if (i == 3) windGlyph(c, gx, y, 13, C_BLACK);
-    text::draw(c, F_BODY, gx + 20, y, rows[i].label, C_BLACK);
-    text::drawRight(c, F_BODY_B, x1, y, rows[i].value, C_BLACK);
-  }
-}
-
-// next 4 days as columns: weekday, icon, max / min, rain chance (every row in every column)
-void drawForecast(Canvas& c, const Model& m, int x0, int x1) {
-  const Weather& w = m.weather;
-  int n = 4, colW = (x1 - x0) / n;
-  if (n > (int)w.days.size() - 1) n = (int)w.days.size() - 1;
-  // max/min side by side. In deep frost ("-12° -15°") the whole row gets smaller type,
-  // then drops the degree signs, so the columns never touch and the row stays uniform.
-  struct Lvl { const uint8_t *hi, *lo; bool degSign; };
-  static const Lvl LVL[] = {{F_BODY_B, F_BODY, true}, {F_SMALL_B, F_SMALL, true}, {F_SMALL_B, F_SMALL, false}};
-  auto label = [](float v, bool degSign) { return degSign ? deg(v) : isnan(v) ? "-" : fmt("%.0f", (double)lroundf(v)); };
-  int lv = 0;
-  for (int i = 0; i < n; i++) {
-    const WeatherDay& d = w.days[i + 1];
-    while (lv < 2 && text::width(LVL[lv].hi, label(d.tmax, LVL[lv].degSign)) + 6 +
-                         text::width(LVL[lv].lo, label(d.tmin, LVL[lv].degSign)) > colW - 4)
-      lv++;
-  }
-  const Lvl& L = LVL[lv];
-  for (int i = 0; i < n; i++) {
-    const WeatherDay& d = w.days[i + 1];
-    int cx = x0 + colW * i + colW / 2;
-    int wd = tu::weekdayMon0(tu::localDay(d.date + 3600));
-    text::drawCenter(c, F_BODY_B, cx, TOP + 12, tu::WEEKDAY_SHORT[wd], C_BLACK);
-    icon(c, d.code, true, cx, TOP + 39, 42);
-    std::string hi = label(d.tmax, L.degSign), lo = label(d.tmin, L.degSign);
-    int wh = text::width(L.hi, hi), wl = text::width(L.lo, lo);
-    int sx = cx - (wh + 6 + wl) / 2;
-    text::draw(c, L.hi, sx, TOP + 80, hi, C_RED);
-    text::draw(c, L.lo, sx + wh + 6, TOP + 80, lo, C_BLUE);
-    if (!isnan(d.pop)) {
-      std::string p = fmt("%.0f%%", d.pop);
-      int pw = text::width(F_SMALL, p);
-      dropGlyph(c, cx - (pw + 11) / 2.0f, TOP + 97, 9, C_BLUE);
-      text::draw(c, F_SMALL, cx - (pw + 11) / 2 + 11, TOP + 97, p, C_BLUE);
-    }
-  }
-}
-
+// ---------------------------------------------------------------- tiles
 // next-24h temperature curve + rain probability bars
 void drawChart(Canvas& c, const Model& m, int x0, int y0, int x1, int y1) {
   const Weather& w = m.weather;
@@ -492,179 +403,6 @@ void drawChart(Canvas& c, const Model& m, int x0, int y0, int x1, int y1) {
   if (imin != imax) label(imin, false, C_BLUE);
 }
 
-// calendar ---------------------------------------------------------------------
-// "Heute  Mittwoch, 25. November 2026 ......... KW 48"  (today carries the full date)
-// "Morgen  Do, 26. November ......................."
-void dayHeader(Canvas& c, const Model& m, int x0, int hb, int w, int64_t day) {
-  int64_t today = tu::localDay(m.now);
-  bool isToday = day == today;
-  int yy, mm, dd;
-  tu::civilFromDays(day, yy, mm, dd);
-  int wd = tu::weekdayMon0(day);
-  std::string head = isToday ? "Heute" : day == today + 1 ? "Morgen" : tu::WEEKDAY[wd];
-  int x = x0 + text::draw(c, F_TEXT_B, x0, hb, head, isToday ? C_RED : C_BLACK) + 8;
-  int x1 = x0 + w;
-  if (isToday) {
-    std::string date = std::string(tu::WEEKDAY[wd]) + ", " + std::to_string(dd) + ". " + tu::MONTH[mm - 1] + " " +
-                       std::to_string(yy);
-    x += text::draw(c, F_BODY_B, x, hb, date, C_BLACK) + 8;
-    x1 -= text::drawRight(c, F_SMALL, x1, hb, "KW " + std::to_string(tu::isoWeek(m.now)), C_BLACK) + 8;
-  } else {
-    std::string date = std::string(tu::WEEKDAY_SHORT[wd]) + ", " + std::to_string(dd) + ". " + tu::MONTH[mm - 1];
-    x += text::draw(c, F_SMALL, x, hb, date, C_BLACK) + 8;
-  }
-  if (x1 > x) c.dottedHline(x, hb - 5, x1 - x, C_BLACK, 1, 3);
-}
-
-void drawCalendar(Canvas& c, const Model& m, int x0, int y0, int w, int y1) {
-  int64_t today = tu::localDay(m.now);
-  int y = y0;
-  const int headH = 26, rowH = 23;
-  if (!m.calOk) {
-    dayHeader(c, m, x0, y + 17, w, today);
-    text::draw(c, F_TEXT, x0, y + headH + 18, "Kalender nicht erreichbar", C_RED);
-    return;
-  }
-  // collect visible events (skip ended ones)
-  std::vector<const CalEvent*> ev;
-  for (auto& e : m.events)
-    if (e.end > m.now || (e.end == e.start && e.start >= m.now)) ev.push_back(&e);
-
-  // "+ 3 weitere" when not everything fits: every row leaves room for it, except the last event
-  const int noteH = 14;
-  auto note = [&](int rest) {
-    if (rest > 0) text::draw(c, F_SMALL_B, x0 + 62, y + 12, "+ " + std::to_string(rest) + " weitere", C_BLUE);
-  };
-  size_t i = 0;
-  int64_t day = today;
-  bool first = true;
-  while (true) {
-    // events of `day` (ongoing multi-day events appear on the first visible day)
-    std::vector<const CalEvent*> todays;
-    while (i < ev.size()) {
-      int64_t d = tu::localDay(ev[i]->start);
-      if (d < day) d = day;
-      if (d != day) break;
-      todays.push_back(ev[i]);
-      i++;
-    }
-    bool isToday = day == today;
-    if (todays.empty() && !isToday) {
-      if (i >= ev.size()) break;
-      day = tu::localDay(ev[i]->start) < day ? day : tu::localDay(ev[i]->start);
-      continue;
-    }
-    bool lastDay = i >= ev.size();  // no events after this day's
-    int limit = lastDay && todays.size() <= 1 ? y1 : y1 - noteH;
-    if (y + (first ? 0 : 4) + headH + rowH > limit) {
-      note((int)(todays.size() + (ev.size() - i)));
-      return;
-    }
-    if (!first) y += 4;
-    dayHeader(c, m, x0, y + 17, w, day);
-    y += headH;
-    first = false;
-    if (todays.empty()) {
-      text::draw(c, F_BODY, x0 + 62, y + 15, "Keine weiteren Termine", C_BLACK);
-      y += rowH;
-    }
-    for (size_t k = 0; k < todays.size(); k++) {
-      bool lastEvent = lastDay && k + 1 == todays.size();
-      if (y + rowH > (lastEvent ? y1 : y1 - noteH)) {
-        note((int)(todays.size() - k + (ev.size() - i)));
-        return;
-      }
-      const CalEvent& e = *todays[k];
-      int base = y + 16;
-      int tx = x0 + 62;
-      if (e.allDay) {
-        c.fillRoundRect(x0, y + 3, 54, 17, 4, C_YELLOW);
-        c.roundRect(x0, y + 3, 54, 17, 4, C_BLACK);
-        int64_t endDay = tu::localDay(e.end - 1);
-        std::string lab = endDay > day ? std::string("bis ") + tu::WEEKDAY_SHORT[tu::weekdayMon0(endDay)] : "ganztags";
-        text::drawCenter(c, F_TINY, x0 + 27, y + 15, lab, C_BLACK);
-      } else {
-        bool running = e.start <= m.now;
-        std::string t = running ? "bis" : tu::hhmm(e.start);
-        if (running) {
-          text::draw(c, F_SMALL, x0, base, "bis " + tu::hhmm(e.end), C_RED);
-        } else {
-          text::draw(c, F_BODY_B, x0, base, t, C_BLUE);
-        }
-      }
-      int avail = x0 + w - tx;
-      std::string title = text::ellipsize(F_TEXT, e.title, avail);
-      int tw = text::draw(c, F_TEXT, tx, base + 1, title, C_BLACK);
-      if (!e.location.empty() && tw + 24 < avail) {
-        std::string loc = text::ellipsize(F_SMALL, e.location, avail - tw - 14);
-        if (loc != "...") text::draw(c, F_SMALL, tx + tw + 10, base, loc, C_BLACK);
-      }
-      y += rowH;
-    }
-    day++;
-    if (i >= ev.size() && day > today + 1) break;
-  }
-}
-
-// news -----------------------------------------------------------------------
-// One SRF story: photo, kicker, title, lead. The type is the largest in which title and lead
-// fit completely; for that the photo may be cropped flatter (down to PHOTO_MIN). Only if even
-// the smallest type does not fit is the lead cut with "...".
-void drawNews(Canvas& c, const Model& m, int x0, int y0, int w, int y1) {
-  if (!m.newsOk) {
-    text::draw(c, F_TEXT, x0, y0 + 20, "News nicht erreichbar", C_RED);
-    return;
-  }
-  const NewsItem& n = m.news;
-  struct Style { const uint8_t *title, *lead; int lhT, lhB, gap; };  // line heights, gap title/lead
-  static const Style STYLES[] = {
-      {F_HEAD, F_TEXT, 23, 20, 6}, {F_TEXT_B, F_TEXT, 19, 20, 6}, {F_TEXT_B, F_BODY, 19, 16, 4}};
-  const int nStyles = sizeof STYLES / sizeof STYLES[0];
-  const int kickerH = n.kicker.empty() ? 0 : 17;
-  const bool photo = m.photo.rgb != nullptr;
-  int s = 0, photoH = photo ? PHOTO_H : 0;
-  std::vector<std::string> tl, ll;
-  for (; s < nStyles; s++) {
-    const Style& st = STYLES[s];
-    tl = text::wrap(st.title, n.title, w, 99);
-    ll = text::wrap(st.lead, n.lead, w, 99);
-    if (tl.size() > 4) continue;
-    int need = kickerH + (int)tl.size() * st.lhT + st.gap + (int)ll.size() * st.lhB;
-    int room = y1 - y0 - (photo ? 6 : 24) - need;  // what is left for the photo
-    if (!photo && room >= 0) break;
-    if (photo && room >= PHOTO_MIN) { photoH = std::min(PHOTO_H, room); break; }
-  }
-  if (s == nStyles) {  // nothing fits completely: smallest type, flattest photo, lead cut below
-    s = nStyles - 1;
-    tl = text::wrap(STYLES[s].title, n.title, w, 4);
-    if (photo) photoH = PHOTO_MIN;
-  }
-  const Style& st = STYLES[s];
-
-  int y = y0;
-  if (photo) {
-    dither::photo(c, x0, y, w, photoH, m.photo.rgb, m.photo.w, m.photo.h);
-    int bw = text::width(F_SMALL_B, "SRF NEWS") + 12;
-    c.fillRect(x0, y + photoH - 18, bw, 18, C_RED);
-    text::draw(c, F_SMALL_B, x0 + 6, y + photoH - 5, "SRF NEWS", C_WHITE);
-    y += photoH + 6;
-  } else {
-    c.fillRect(x0, y, text::width(F_SMALL_B, "SRF NEWS") + 12, 18, C_RED);
-    text::draw(c, F_SMALL_B, x0 + 6, y + 13, "SRF NEWS", C_WHITE);
-    y += 24;
-  }
-  if (kickerH) {
-    text::draw(c, F_SMALL_B, x0, y + 12, text::ellipsize(F_SMALL_B, n.kicker, w), C_RED);
-    y += kickerH;
-  }
-  for (auto& l : tl) { y += st.lhT; text::draw(c, st.title, x0, y + text::descent(st.title) - 1, l, C_BLACK); }
-  y += st.gap;
-  int maxLead = (y1 - y) / st.lhB;
-  if (maxLead <= 0) return;
-  if ((int)ll.size() > maxLead) ll = text::wrap(st.lead, n.lead, w, maxLead);
-  for (auto& l : ll) { y += st.lhB; text::draw(c, st.lead, x0, y + text::descent(st.lead) - 1, l, C_BLACK); }
-}
-
 // price as printed by the station: "1.75" or "1.759" (no trailing zero)
 std::string chf(float v) {
   std::string s = fmt("%.3f", v);
@@ -682,98 +420,427 @@ void cross(Canvas& c, int x, int y, uint8_t col) {
   c.thickLine(x + 9, y - 9, x + 2, y - 1, 2.2f, col);
 }
 
-void drawFooter(Canvas& c, const Model& m) {
-  c.hline(M, FOOT_Y, 800 - 2 * M, C_BLACK);
-  const int y = 473;
-  // right: status, battery, time of the update
-  int rx = 800 - M - text::drawRight(c, F_SMALL, 800 - M, y, "Stand " + tu::hhmm(m.now), C_BLACK);
-  if (m.batteryPct >= 0 || m.usbPower) {
-    battery(c, rx - 34, y, m.batteryPct, m.usbPower);
-    rx -= 34;
-    if (m.batteryPct >= 0) rx -= 4 + text::drawRight(c, F_SMALL, rx - 4, y, std::to_string(m.batteryPct) + "%", C_BLACK);
+// ---------------------------------------------------------------- tile helpers
+std::string upper(std::string s) {  // ASCII and German umlauts in UTF-8
+  for (size_t i = 0; i < s.size(); i++) {
+    unsigned char ch = s[i];
+    if (ch == 0xC3 && i + 1 < s.size()) {
+      unsigned char n = s[i + 1];
+      if (n == 0xA4 || n == 0xB6 || n == 0xBC) s[i + 1] = (char)(n - 0x20);
+      i++;
+    } else {
+      s[i] = (char)toupper(ch);
+    }
   }
-  if (!m.status.empty()) rx -= 8 + text::drawRight(c, F_SMALL_B, rx - 8, y, m.status, C_RED);
+  return s;
+}
 
-  // left: groups of runs (text in a font and colour, or a glyph), separated by a middle dot
-  enum { TXT, TICK, CROSS };
-  struct Run { const uint8_t* f; std::string s; uint8_t col = C_BLACK; int kind = TXT; };
-  using Group = std::vector<Run>;
-  auto runW = [](const Run& r) { return r.kind == TXT ? text::width(r.f, r.s) : 15; };
-  const std::string SEP = "   \xC2\xB7   ";
-  std::vector<Group> groups;
+// big temperature with a drawn degree ring; returns the width (x far left = measure only)
+int bigTemp(Canvas& c, const uint8_t* font, int x, int base, float v, uint8_t col) {
+  if (isnan(v)) return text::draw(c, font, x, base, "-", col);
+  int r = (int)lroundf(v);
+  int w = text::draw(c, font, x, base, std::to_string(r == 0 ? 0 : r), col);
+  int a = text::ascent(font);
+  float rad = fmaxf(3.0f, a * 0.11f), th = fmaxf(2.0f, a * 0.045f);
+  c.ring(x + w + rad + a * 0.04f, base - a + rad, rad, th, col);
+  return (int)(w + 2 * rad + a * 0.06f);
+}
+
+void tile(Canvas& c, int x, int y, int w, int h, uint8_t fill) { c.fillRoundRect(x, y, w, h, R_TILE, fill); }
+
+// paint the outside of the top corners of a rectangle (the photo) in the background colour
+void roundTopCorners(Canvas& c, int x, int y, int w, int r, uint8_t bg) {
+  for (int j = 0; j < r; j++)
+    for (int i = 0; i < r; i++) {
+      float dx = r - i - 0.5f, dy = r - j - 0.5f;
+      if (dx * dx + dy * dy <= (float)r * r) continue;
+      c.pixel(x + i, y + j, bg);
+      c.pixel(x + w - 1 - i, y + j, bg);
+    }
+}
+
+std::string shortDate(int64_t day) {  // "Mo 30.11."
+  int y, mo, d;
+  tu::civilFromDays(day, y, mo, d);
+  char b[24];
+  snprintf(b, sizeof b, "%s %d.%d.", tu::WEEKDAY_SHORT[tu::weekdayMon0(day)], d, mo);
+  return b;
+}
+
+// weather condition as a colour: sun -> yellow, precipitation -> blue, everything else white
+uint8_t moodColor(int code, bool day) {
+  if ((code == 0 || code == 1) && day) return C_YELLOW;
+  if (code >= 51) return C_BLUE;
+  return C_WHITE;
+}
+
+// ---------------------------------------------------------------- tiles
+void drawDateTile(Canvas& c, const Model& m) {
+  struct tm lt;
+  localtime_r(&m.now, &lt);
+  int64_t today = tu::localDay(m.now);
+  tile(c, M, ROW1_Y, DATE_W, ROW1_H, C_RED);
+  text::draw(c, F_BIG, M + 10, ROW1_Y + 70, std::to_string(lt.tm_mday), C_WHITE);
+  text::draw(c, F_SMALL_B, M + 12, ROW1_Y + 94, upper(tu::WEEKDAY[tu::weekdayMon0(today)]), C_WHITE);
+  text::draw(c, F_TINY_B, M + 12, ROW1_Y + 112,
+             upper(tu::MONTH[lt.tm_mon]) + "  KW " + std::to_string(tu::isoWeek(m.now)), C_WHITE);
+}
+
+// weather now, the tile coloured by the sky: yellow for sun, blue for rain or snow
+void drawWeatherTile(Canvas& c, const Model& m) {
+  const Weather& w = m.weather;
+  const int x0 = M + DATE_W + G, LX = LEFT_X1 - 140;  // LX: max / min / rain / wind list
+  uint8_t mood = w.ok ? moodColor(w.code, w.isDay) : C_WHITE;
+  uint8_t ink = mood == C_BLUE ? C_WHITE : C_BLACK;
+  tile(c, x0, ROW1_Y, LEFT_X1 - x0, ROW1_H, mood);
+  if (!w.ok) {
+    text::draw(c, F_TEXT, x0 + 12, ROW1_Y + 40, "Wetter nicht erreichbar", C_RED);
+    return;
+  }
+  icon(c, w.code, w.isDay, x0 + 46, ROW1_Y + 58, 66);
+  // temperature, one or two sizes smaller for "-13°" / "-24°" so "gefühlt" still fits before the list
+  std::string feels = deg(w.feels);
+  int fw = std::max(text::width(F_SMALL, "gefühlt"), text::width(F_TEXT_B, feels));
+  const int tx = x0 + 86;
+  const uint8_t* tf = F_BIG;
+  for (const uint8_t* f : {F_BIG, F_BIG_S, F_BIG_XS}) {
+    tf = f;
+    if (tx + bigTemp(c, f, -1000, 0, w.temp, ink) + 6 + fw <= LX - 8) break;
+  }
+  int tw = bigTemp(c, tf, tx, ROW1_Y + 82, w.temp, ink);
+  text::draw(c, F_SMALL, tx + tw + 6, ROW1_Y + 42, "gefühlt", ink);
+  text::draw(c, F_TEXT_B, tx + tw + 6, ROW1_Y + 64, feels, ink);
+  text::draw(c, F_TEXT_B, x0 + 12, ROW1_Y + 114, weather::describe(w.code, w.isDay), ink);
+  // today: symbol, label, value (symbols white on the blue tile)
+  const WeatherDay* d = w.days.empty() ? nullptr : &w.days[0];
+  const bool blue = mood == C_BLUE;
+  const char* k[] = {"Max", "Min", "Regen", "Wind"};
+  std::string v[] = {d ? deg(d->tmax) : "-", d ? deg(d->tmin) : "-",
+                     d && !isnan(d->pop) ? fmt("%.0f%%", d->pop) : "-", isnan(w.wind) ? "-" : fmt("%.0f km/h", w.wind)};
+  for (int i = 0; i < 4; i++) {
+    int y = ROW1_Y + 30 + 23 * i;
+    if (i == 0) arrowUp(c, LX + 1, y - 1, 11, blue ? C_WHITE : C_RED);
+    if (i == 1) arrowDown(c, LX + 1, y - 1, 11, blue ? C_WHITE : C_BLUE);
+    if (i == 2) dropGlyph(c, LX, y + 1, 14, blue ? C_WHITE : C_BLUE);
+    if (i == 3) windGlyph(c, LX, y, 14, ink);
+    int lw = text::draw(c, F_BODY, LX + 20, y, k[i], ink);
+    // a value too wide for its row ("123 km/h") is set a size smaller
+    const uint8_t* vf = LX + 20 + lw + 8 + text::width(F_BODY_B, v[i]) <= LEFT_X1 - 12 ? F_BODY_B : F_SMALL_B;
+    text::drawRight(c, vf, LEFT_X1 - 12, y, v[i], ink);
+  }
+}
+
+// the next 24 hours, 9 px air above the curve and below the hour labels
+void drawChartTile(Canvas& c, const Model& m) {
+  tile(c, M, ROW2_Y, LEFT_X1 - M, ROW2_H, C_WHITE);
+  if (m.weather.ok) drawChart(c, m, M + 12, ROW2_Y + 9, LEFT_X1 - 12, ROW2_Y + 59);
+}
+
+// next 4 days: icon, weekday, max / min. Exactly as wide as its content (the same margin
+// right of the lowest temperature as left of the icon); returns its left edge.
+int drawForecastTile(Canvas& c, const Model& m) {
+  const Weather& w = m.weather;
+  int n = std::min(4, (int)w.days.size() - 1), cw = 0;
+  for (int i = 0; w.ok && i < n; i++) {
+    const WeatherDay& fd = w.days[i + 1];
+    cw = std::max(cw, text::width(F_TEXT_B, tu::WEEKDAY_SHORT[tu::weekdayMon0(tu::localDay(fd.date + 3600))]));
+    cw = std::max(cw, text::width(F_TEXT_B, deg(fd.tmax)) + 6 + text::width(F_TEXT, deg(fd.tmin)));
+  }
+  if (!w.ok || n <= 0) cw = 60;
+  const int fx = LEFT_X1 - (58 + cw + 9);
+  tile(c, fx, ROW3_Y, LEFT_X1 - fx, ROW3_H, C_WHITE);
+  for (int i = 0; w.ok && i < n; i++) {
+    const WeatherDay& fd = w.days[i + 1];
+    int y = ROW3_Y + 8 + 53 * i;
+    icon(c, fd.code, true, fx + 28, y + 22, 40);
+    int wd = tu::weekdayMon0(tu::localDay(fd.date + 3600));
+    text::draw(c, F_TEXT_B, fx + 58, y + 19, tu::WEEKDAY_SHORT[wd], C_BLACK);
+    int hw = text::draw(c, F_TEXT_B, fx + 58, y + 42, deg(fd.tmax), C_RED);
+    text::draw(c, F_TEXT, fx + 64 + hw, y + 42, deg(fd.tmin), C_BLUE);
+  }
+  return fx;
+}
+
+// Agenda. Today and tomorrow always, in detail: a small caps label, all-day appointments as
+// yellow chips in one row, then time | title | pin + place | weather at that hour. Tomorrow
+// one line per appointment when it does not fit otherwise. Later days only when the whole day
+// fits, one line per appointment with the date on the left - nothing is cut, no "+ N more".
+// Fine dotted lines separate the days.
+void drawAgendaTile(Canvas& c, const Model& m, int xr) {
+  tile(c, M, ROW3_Y, xr - M, ROW3_H, C_WHITE);
+  const Weather& w = m.weather;
+  const int64_t today = tu::localDay(m.now);
+  const int X = M + 14, XR = xr - 14, Y1 = ROW3_Y + ROW3_H - 4, TX = X + 70;
+  const int rowH = 23, chipH = 17, sepH = 8, labH = 16, WXW = 44;  // WXW: weather column
+
+  std::vector<std::pair<int64_t, std::vector<const CalEvent*>>> days;
+  days.push_back({today, {}});  // today always first, even when empty
+  for (auto& e : m.events) {
+    if (!(e.end > m.now || (e.end == e.start && e.start >= m.now))) continue;  // over
+    int64_t d = tu::localDay(e.start);
+    if (d < today) d = today;  // ongoing multi-day appointments belong to today
+    if (days.back().first != d) days.push_back({d, {}});
+    days.back().second.push_back(&e);
+  }
+
+  auto pin = [&](int x, int base) {  // map pin, 7 px wide
+    c.fillCircle(x + 3.5f, base - 7.5f, 3.5f, C_BLACK);
+    float t[] = {x + 0.6f, base - 6.5f, x + 6.4f, base - 6.5f, x + 3.5f, (float)base};
+    c.fillPolygon(t, 3, C_BLACK);
+    c.fillCircle(x + 3.5f, base - 7.5f, 1.3f, C_WHITE);
+  };
+  auto hourAt = [&](time_t t) -> const WeatherHour* {
+    if (!w.ok) return nullptr;
+    for (auto& h : w.hours)
+      if (t >= h.t && t < h.t + 3600) return &h;
+    return nullptr;
+  };
+  // title, place and the weather at the hour the appointment starts (now, if running). The
+  // weather shows whenever title and place still fit beside it, otherwise only if it rains or
+  // snows - then the place is shortened first, the title last.
+  auto titlePlace = [&](const CalEvent& e, int x, int base) {
+    const WeatherHour* h = hourAt(e.start > m.now ? e.start : m.now);
+    int full = text::width(F_TEXT, e.title) + (e.location.empty() ? 0 : 18 + text::width(F_SMALL, e.location));
+    bool wet = h && (h->code >= 51 || (!isnan(h->precip) && h->precip >= 0.1f));
+    bool wx = h && !isnan(h->temp) && (x + full <= XR - WXW || wet);
+    int xr2 = XR;
+    if (wx) {
+      int tw = text::drawRight(c, F_SMALL_B, XR, base, deg(h->temp), C_BLACK);
+      icon(c, h->code, h->isDay, XR - tw - 13, base - 6, 20);
+      xr2 = XR - WXW;
+    }
+    int avail = xr2 - x;
+    int minLoc = e.location.empty() ? 0 : std::min(text::width(F_SMALL, e.location), 36) + 18;
+    int tw = text::draw(c, F_TEXT, x, base + 1, text::ellipsize(F_TEXT, e.title, avail - minLoc), C_BLACK);
+    if (!e.location.empty()) {
+      int lx = x + tw + 8;
+      if (xr2 - lx - 10 > 12) {
+        pin(lx, base);
+        text::draw(c, F_SMALL, lx + 10, base, text::ellipsize(F_SMALL, e.location, xr2 - lx - 10), C_BLACK);
+      }
+    }
+  };
+  auto chipText = [&](const CalEvent& e, int64_t day) {
+    std::string t = e.title;
+    int64_t endDay = tu::localDay(e.end - 1);
+    if (endDay > day) t += "  bis " + std::string(tu::WEEKDAY_SHORT[tu::weekdayMon0(endDay)]);
+    return t;
+  };
+  auto chip = [&](const std::string& t, int x, int y, int maxW) {
+    int cw = std::min(maxW, text::width(F_SMALL, t) + 12);
+    c.fillRoundRect(x, y + 3, cw, chipH, 5, C_YELLOW);
+    c.roundRect(x, y + 3, cw, chipH, 5, C_BLACK);
+    text::draw(c, F_SMALL, x + 6, y + 16, text::ellipsize(F_SMALL, t, cw - 10), C_BLACK);
+  };
+  // lays out one day from y (draw = false only measures); returns the height used
+  auto layDay = [&](int64_t day, const std::vector<const CalEvent*>& list, bool detailed, int y, bool draw) {
+    int y0 = y;
+    if (detailed) {
+      if (draw) {
+        std::string lab = day == today ? "HEUTE" : "MORGEN  " + upper(shortDate(day));
+        text::draw(c, F_SMALL_B, X, y + 12, lab, day == today ? C_RED : C_BLACK);
+      }
+      y += labH;
+      if (list.empty()) {
+        if (draw) text::draw(c, F_TEXT, X, y + 18, day == today ? "Keine Termine mehr" : "Keine Termine", C_BLACK);
+        return y + rowH - y0;
+      }
+      int cx = X;
+      bool chips = false;
+      for (auto* e : list) {  // all-day: chips side by side, wrapping
+        if (!e->allDay) continue;
+        std::string t = chipText(*e, day);
+        int need = std::min(XR - X, text::width(F_SMALL, t) + 12);
+        if (cx > X && cx + need > XR) { cx = X; y += chipH + 4; }
+        if (draw && y + chipH + 3 <= Y1) chip(t, cx, y, XR - cx);
+        cx += need + 6;
+        chips = true;
+      }
+      if (chips) y += chipH + 6;
+      for (auto* e : list) {  // timed: time | title | place | weather
+        if (e->allDay) continue;
+        if (draw && y + rowH <= Y1) {
+          int base = y + 17;
+          if (e->start <= m.now) {
+            c.fillCircle(X + 3, base - 5, 3, C_RED);
+            text::draw(c, F_SMALL, X + 10, base, "bis " + tu::hhmm(e->end), C_RED);
+          } else {
+            text::draw(c, F_SMALL_B, X, base, tu::hhmm(e->start), C_BLACK);
+          }
+          titlePlace(*e, TX, base);
+        }
+        y += rowH;
+      }
+    } else {  // one line per appointment, the date on the first one
+      bool first = true;
+      for (auto* e : list) {
+        if (draw && y + rowH <= Y1) {
+          int base = y + 17;
+          if (first) {
+            int yy, mo, dd;
+            tu::civilFromDays(day, yy, mo, dd);
+            std::string lab = day == today + 1 ? "MORGEN"
+                                               : upper(tu::WEEKDAY_SHORT[tu::weekdayMon0(day)]) + " " + std::to_string(dd) + ".";
+            text::draw(c, F_SMALL_B, X, base, lab, C_BLACK);
+          }
+          if (e->allDay) chip(chipText(*e, day), TX, y, XR - TX);
+          else titlePlace(*e, TX + text::draw(c, F_SMALL_B, TX, base, tu::hhmm(e->start), C_BLACK) + 8, base);
+        }
+        first = false;
+        y += rowH;
+      }
+    }
+    return y - y0;
+  };
+
+  int y = ROW3_Y + 6;
+  if (!m.calOk) {
+    text::draw(c, F_SMALL_B, X, y + 12, "HEUTE", C_RED);
+    text::draw(c, F_TEXT, X, y + 36, "Kalender nicht erreichbar", C_RED);
+    return;
+  }
+  for (size_t g = 0; g < days.size(); g++) {
+    int64_t day = days[g].first;
+    const auto& list = days[g].second;
+    int sep = g ? sepH : 0;
+    bool fitsDetailed = y + sep + layDay(day, list, true, 0, false) <= Y1;
+    bool fitsCompact = y + sep + layDay(day, list, false, 0, false) <= Y1;
+    bool detailed;
+    if (day == today) detailed = true;                   // always, even if it has to be cut
+    else if (day == today + 1) {                         // always; compact when tight
+      detailed = fitsDetailed;
+      if (!fitsDetailed && !fitsCompact && y + sep + rowH > Y1) break;
+    } else if (fitsCompact) detailed = false;            // later days: only whole days
+    else break;
+    if (g) { y += 4; c.dottedHline(X, y, XR - X, C_BLACK, 1, 1); y += 4; }
+    y += layDay(day, list, detailed, y, true);
+    if (y >= Y1) break;
+  }
+}
+
+// SRF story: photo with rounded top corners, kicker, title, lead. The largest type in which title
+// and lead fit completely; for that the photo gets flatter first (140 -> 100 px), only then the
+// type smaller. Only if even the smallest type does not fit is the lead cut with "...".
+struct TextStyle { const uint8_t *title, *lead; int lhT, lhB, gap; };
+int storyNeed(const NewsItem& n, int w, const TextStyle& st) {  // -1: title over 4 lines
+  auto tl = text::wrap(st.title, n.title, w, 99), ll = text::wrap(st.lead, n.lead, w, 99);
+  if (tl.size() > 4) return -1;
+  return (n.kicker.empty() ? 0 : 18) + (int)tl.size() * st.lhT + st.gap + (int)ll.size() * st.lhB;
+}
+
+void drawNewsTile(Canvas& c, const Model& m) {
+  tile(c, NEWS_X, M, NEWS_W, NEWS_H, C_WHITE);
+  const int X = NEWS_X + 12, TW = NEWS_W - 24, BOTTOM = M + NEWS_H - 8;
+  if (!m.newsOk) {
+    text::draw(c, F_TEXT, X, M + 30, "News nicht erreichbar", C_RED);
+    return;
+  }
+  const NewsItem& n = m.news;
+  static const TextStyle ST[] = {{F_HEAD, F_TEXT, 23, 20, 6}, {F_TEXT_B, F_TEXT, 19, 20, 6},
+                                 {F_TEXT_B, F_BODY, 19, 16, 4}};
+  const int PH_MAX = 140, PH_MIN = 100;
+  const bool photo = m.photo.rgb != nullptr;
+  int s = 2, ph = photo ? PH_MIN : 0;
+  for (int k = 0; k < 3; k++) {
+    int need = storyNeed(n, TW, ST[k]);
+    if (need < 0) continue;
+    int room = BOTTOM - M - 8 - need;  // what is left for the photo above the text
+    if (!photo && room >= 26) { s = k; break; }
+    if (photo && room >= PH_MIN) { s = k; ph = std::min(PH_MAX, room); break; }
+  }
+  int y = M + 8;
+  if (photo) {
+    dither::photo(c, NEWS_X, M, NEWS_W, ph, m.photo.rgb, m.photo.w, m.photo.h);
+    roundTopCorners(c, NEWS_X, M, NEWS_W, R_TILE, C_BLACK);
+    int bw = text::width(F_TINY_B, "SRF NEWS") + 10;
+    c.fillRoundRect(NEWS_X + 8, M + ph - 24, bw, 16, 4, C_RED);
+    text::draw(c, F_TINY_B, NEWS_X + 13, M + ph - 12, "SRF NEWS", C_WHITE);
+    y = M + ph + 8;
+  } else {
+    int bw = text::width(F_TINY_B, "SRF NEWS") + 10;
+    c.fillRoundRect(X, y, bw, 16, 4, C_RED);
+    text::draw(c, F_TINY_B, X + 5, y + 12, "SRF NEWS", C_WHITE);
+    y += 22;
+  }
+  const TextStyle& st = ST[s];
+  if (!n.kicker.empty()) {
+    text::draw(c, F_SMALL_B, X, y + 12, text::ellipsize(F_SMALL_B, upper(n.kicker), TW), C_RED);
+    y += 18;
+  }
+  for (auto& l : text::wrap(st.title, n.title, TW, 4)) {
+    y += st.lhT;
+    text::draw(c, st.title, X, y + text::descent(st.title) - 1, l, C_BLACK);
+  }
+  y += st.gap;
+  int maxLead = (BOTTOM - y) / st.lhB;
+  if (maxLead <= 0) return;
+  for (auto& l : text::wrap(st.lead, n.lead, TW, maxLead)) {
+    y += st.lhB;
+    text::draw(c, st.lead, X, y + text::descent(st.lead) - 1, l, C_BLACK);
+  }
+}
+
+// fuel: green when the trip to the station pays off against the Swiss average, red when not
+void drawFuelTile(Canvas& c, const Model& m) {
+  const int y0 = M + NEWS_H + G, h = ROW3_Y + ROW3_H - y0, X = NEWS_X + 12;
+  float be = fuel::breakEvenLitres(m.fuelPrice, m.fuelAvg, m.fuelDetourKm, m.fuelL100km);
+  bool worth = !isnan(be) && be <= m.fuelFillLitres;
+  uint8_t fill = isnan(be) ? C_WHITE : worth ? C_GREEN : C_RED, ink = fill == C_WHITE ? C_BLACK : C_WHITE;
+  tile(c, NEWS_X, y0, NEWS_W, h, fill);
+  text::draw(c, F_TINY_B, X, y0 + 16, "BENZIN BLEIFREI 95, FR./L", ink);
+  if (isnan(m.fuelPrice) && isnan(m.fuelAvg)) {
+    text::draw(c, F_BODY, X, y0 + 40, "Preise nicht erreichbar", ink);
+    return;
+  }
+  std::string prices;
+  if (!isnan(m.fuelPrice)) prices += m.fuelStation + " " + chf(m.fuelPrice);
+  if (!isnan(m.fuelAvg)) prices += (prices.empty() ? "\xC3\x98 Schweiz " : "   \xC3\x98 Schweiz ") + chf(m.fuelAvg);
+  text::draw(c, F_SMALL_B, X, y0 + 34, prices, ink);
+  if (!isnan(be)) {
+    std::string v = isinf(be) ? "Hinfahren lohnt nicht"
+                    : worth   ? "Hinfahren lohnt ab " + fmt("%.0f", ceilf(be)) + " l"
+                              : "lohnt erst ab " + fmt("%.0f", ceilf(be)) + " l";
+    if (worth) tick(c, X, y0 + 60, ink);
+    else cross(c, X, y0 + 60, ink);
+    text::draw(c, F_TEXT_B, X + 18, y0 + 62, v, ink);
+  }
+}
+
+// status line on black: indoor climate left; data state, battery and time of the update right
+void drawStatusLine(Canvas& c, const Model& m) {
+  const int y = STATUS_Y;
   if (!isnan(m.indoorTemp)) {
     std::string s = "Innen " + fmt("%.1f", m.indoorTemp) + "\xC2\xB0";
     if (!isnan(m.indoorHum)) s += "  " + fmt("%.0f%%", m.indoorHum);
-    groups.push_back({{F_SMALL, s}});
+    text::draw(c, F_SMALL, M + 4, y, s, C_WHITE);
   }
-  // "Benzin: Villoel 1.75, Ø Schweiz 1.83 Fr./l   ✓ Hinfahren lohnt ab 33 l"
-  // prices bold so they compare at a glance; the verdict green or red
-  float be = fuel::breakEvenLitres(m.fuelPrice, m.fuelAvg, m.fuelDetourKm, m.fuelL100km);
-  auto fuelGroup = [&](int level) {  // 0 = full, 1 = compact prices, 2 = also shorter verdict
-    Group g;
-    g.push_back({F_SMALL, m.fuelLabel + ": "});
-    if (!isnan(m.fuelPrice)) { g.push_back({F_SMALL, m.fuelStation + " "}); g.push_back({F_SMALL_B, chf(m.fuelPrice)}); }
-    if (!isnan(m.fuelPrice) && !isnan(m.fuelAvg)) g.push_back({F_SMALL, ", "});
-    if (!isnan(m.fuelAvg)) {
-      g.push_back({F_SMALL, level == 0 ? "\xC3\x98 Schweiz " : "\xC3\x98 CH "});
-      g.push_back({F_SMALL_B, chf(m.fuelAvg)});
-    }
-    if (level == 0) g.push_back({F_SMALL, " Fr./l"});
-    if (!isnan(be)) {
-      bool worth = be <= m.fuelFillLitres;
-      std::string what = level < 2 ? "Hinfahren lohnt" : "lohnt";
-      std::string verdict = isinf(be) ? what + " nicht"
-                            : worth   ? what + " ab " + fmt("%.0f", ceilf(be)) + " l"
-                                      : what + " erst ab " + fmt("%.0f", ceilf(be)) + " l";
-      g.push_back({F_SMALL, "   "});
-      g.push_back({nullptr, "", worth ? C_GREEN : C_RED, worth ? TICK : CROSS});
-      g.push_back({F_SMALL_B, verdict, worth ? C_GREEN : C_RED});
-    }
-    return g;
+  int x = 800 - M - 4 - text::drawRight(c, F_SMALL, 800 - M - 4, y, "Stand " + tu::hhmm(m.now), C_WHITE);
+  auto pill = [&](const std::string& t) {  // red pill for what needs attention
+    int w = text::width(F_SMALL_B, t) + 12;
+    x -= 14 + w;
+    c.fillRoundRect(x, y - 13, w, 17, 5, C_RED);
+    text::draw(c, F_SMALL_B, x + 6, y, t, C_WHITE);
   };
-  auto width = [&](const std::vector<Group>& gs) {
-    int w = 0;
-    for (size_t i = 0; i < gs.size(); i++) {
-      if (i) w += text::width(F_SMALL, SEP);
-      for (auto& r : gs[i]) w += runW(r);
-    }
-    return w;
-  };
-  if (!isnan(m.fuelPrice) || !isnan(m.fuelAvg)) {
-    groups.push_back(fuelGroup(0));
-    for (int level = 1; level <= 2 && M + width(groups) > rx - 28; level++) groups.back() = fuelGroup(level);
+  if (m.batteryPct >= 0) {
+    std::string b = "Akku " + std::to_string(m.batteryPct) + "%";
+    if (m.batteryPct <= 15) pill(b);
+    else x -= 14 + text::drawRight(c, F_SMALL, x - 14, y, b, C_WHITE);
   }
-  int x = M;
-  for (size_t i = 0; i < groups.size(); i++) {
-    if (i) x += text::draw(c, F_SMALL, x, y, SEP, C_BLACK);
-    for (auto& r : groups[i]) {
-      if (r.kind == TICK) tick(c, x, y, r.col);
-      else if (r.kind == CROSS) cross(c, x, y, r.col);
-      else text::draw(c, r.f, x, y, r.s, r.col);
-      x += runW(r);
-    }
-  }
+  if (!m.status.empty()) pill(m.status);
 }
 
 }  // namespace
 
 void render(Canvas& c, const Model& m) {
-  c.fill(C_WHITE);
-  // weather across the top: now + next 24 h on the left, the next 4 days on the right
-  if (m.weather.ok) {
-    drawNow(c, m, LEFT_X, LEFT_X1);
-    drawChart(c, m, LEFT_X + 4, CHART_Y0, LEFT_X1 - 4, CHART_Y1);
-    drawForecast(c, m, RIGHT_X, 800 - M);
-  } else {
-    text::draw(c, F_TEXT, LEFT_X, TOP + 40, "Wetter nicht erreichbar", C_RED);
-  }
-  c.fillRect(LEFT_X, WX_H, LEFT_X1 - LEFT_X, 2, C_BLACK);
-  c.fillRect(RIGHT_X, FC_H, 800 - M - RIGHT_X, 2, C_BLACK);
-  c.vline(RULE_X, TOP, FOOT_Y - TOP - 8, C_BLACK);
-  // below: calendar on the left, SRF story on the right
-  drawCalendar(c, m, LEFT_X, CAL_Y, LEFT_X1 - LEFT_X, FOOT_Y - 4);
-  drawNews(c, m, RIGHT_X, NEWS_Y, RIGHT_W, FOOT_Y - 4);
-  drawFooter(c, m);
+  c.fill(C_BLACK);
+  drawDateTile(c, m);
+  drawWeatherTile(c, m);
+  drawChartTile(c, m);
+  int fx = drawForecastTile(c, m);
+  drawAgendaTile(c, m, fx - G);
+  drawNewsTile(c, m);
+  drawFuelTile(c, m);
+  drawStatusLine(c, m);
 }
 
 void weatherIcon(Canvas& c, int code, bool day, float cx, float cy, float s) { icon(c, code, day, cx, cy, s); }

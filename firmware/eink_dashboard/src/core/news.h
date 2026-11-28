@@ -18,7 +18,7 @@ uint32_t storyId(const NewsItem& n);
 
 // One ranking from several feeds, each in SRF's editorial order (most important first):
 // reciprocal rank fusion, so a story high up in several feeds comes first. Only news
-// articles (link under /news/) published within maxAgeHours (0 = any age, items without
+// articles (link under /news/, no quizzes) published within maxAgeHours (0 = any age, items without
 // date count as fresh), at most `pool` stories.
 std::vector<NewsItem> rank(const std::vector<std::vector<NewsItem>>& feeds, time_t now, int maxAgeHours, int pool);
 

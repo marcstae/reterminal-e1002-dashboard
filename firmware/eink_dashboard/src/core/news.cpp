@@ -1,4 +1,5 @@
 #include "news.h"
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
@@ -107,6 +108,9 @@ std::vector<NewsItem> rank(const std::vector<std::vector<NewsItem>>& feeds, time
     int r = 0;
     for (auto& n : feed) {
       if (n.link.find("/news/") == std::string::npos) continue;  // no sport, culture, guides
+      std::string link = n.link;
+      for (auto& ch : link) ch = (char)tolower((unsigned char)ch);
+      if (link.find("quiz") != std::string::npos) continue;  // "Newsquiz der Woche" is no news
       if (maxAgeHours > 0 && n.published && now - n.published > maxAgeHours * 3600) continue;
       uint32_t id = storyId(n);
       float s = 1.0f / (K + r++);

@@ -4,32 +4,41 @@ Eigene Firmware für das **Seeed reTerminal E1002** (ESP32-S3, 7,3" E Ink Spectr
 Das Display holt sich alles selbst über das WLAN, zeigt Termine, Wetter, bei jedem Refresh eine neue
 SRF-Top-Meldung und den Benzinpreis und schläft dazwischen. Ein Laptop ist nicht nötig.
 
-<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard: oben links Wetter jetzt und die nächsten 24 Stunden, oben rechts 4 Tage, darunter links Termine und rechts eine SRF-Meldung"></p>
+<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard aus abgerundeten Kacheln auf Schwarz: Datum, Wetter jetzt, 24 Stunden, Termine, 4 Tage, SRF-Meldung und Benzinpreis"></p>
 <p align="center"><sub>Vorschau mit Demo-Daten, gerendert vom selben Code wie auf dem Gerät. Termine und Meldung sind erfunden, das Foto ist ein Kodak-Testbild.</sub></p>
 
 ## Was angezeigt wird
 
 <img src="docs/img/aufbau.png" width="800" alt="Aufbau des Bildschirms mit nummerierten Bereichen">
 
-| | Bereich | Quelle |
+| | Kachel | Quelle |
 |---|---|---|
-| 1 | Wetter jetzt: Symbol, Temperatur, gefühlt, Beschreibung; daneben heute Max, Min, Regenrisiko und Wind als beschriftete Liste | [Open-Meteo](https://open-meteo.com) (MeteoSwiss ICON-CH im Modellmix), ohne API-Key |
-| 2 | Prognose der nächsten 4 Tage: Max/Min und Regenrisiko, in jeder Spalte gleich aufgebaut | Open-Meteo |
+| 1 | Datum: Tag, Wochentag, Monat, Kalenderwoche | NTP, Zeitzone Europe/Zurich |
+| 2 | Wetter jetzt: Symbol, Temperatur, gefühlt, Beschreibung, daneben heute Max, Min, Regenrisiko und Wind mit Symbolen. Die Kachel ist gelb bei Sonne, blau bei Regen oder Schnee, sonst weiss | [Open-Meteo](https://open-meteo.com) (MeteoSwiss ICON-CH im Modellmix), ohne API-Key |
 | 3 | 24 Stunden: Temperaturkurve, Regenwahrscheinlichkeit, Nacht minutengenau schattiert, an ihren Rändern Sonnenunter- und -aufgang | Open-Meteo |
-| 4 | Wochentag, Datum, Kalenderwoche als Kopf des heutigen Tages | NTP, Zeitzone Europe/Zurich |
-| 5 | Termine der nächsten 14 Tage, inkl. Serien, ganztägig und mehrtägig | privater iCal-Link (Google Kalender) |
+| 4 | Termine (siehe unten), mit dem Wetter zur Startzeit | privater iCal-Link (Google Kalender), Open-Meteo |
+| 5 | Die nächsten 4 Tage: Symbol, Max und Min. Die Kachel ist genau so breit wie ihr Inhalt, den Rest bekommen die Termine | Open-Meteo |
 | 6 | SRF-Meldung: Bild, Dachzeile, Titel und Lead, bei jedem Refresh eine neue Top-Meldung (siehe unten) | SRF-RSS «Schweiz» und SRF-News-Startseite |
-| 7 | Raumklima, Benzinpreis (Bleifrei 95) bei Villoel und im Schweizer Durchschnitt, ob sich die Fahrt zu Villoel lohnt, Akku, Zeitpunkt der Aktualisierung | SHT40-Sensor, [Villoel](https://www.villoel.ch/preise/), [TCS](https://www.tcs.ch/de/camping-reisen/reiseinformationen/wissenswertes/fahrkosten-gebuehren/benzinpreise-schweiz.php), Akkuspannung |
+| 7 | Benzin (Bleifrei 95) bei Villoel und im Schweizer Durchschnitt. Die Kachel ist grün, wenn sich die Fahrt zu Villoel lohnt, sonst rot | [Villoel](https://www.villoel.ch/preise/), [TCS](https://www.tcs.ch/de/camping-reisen/reiseinformationen/wissenswertes/fahrkosten-gebuehren/benzinpreise-schweiz.php) |
+| 8 | Statuszeile: Raumklima, Hinweise wie «Daten alt» oder ein schwacher Akku rot hinterlegt, Akku, Zeitpunkt der Aktualisierung | SHT40-Sensor, Akkuspannung |
 
-Das Raster: oben das Wetter über die ganze Breite (links heute, rechts die nächsten Tage), darunter links die
-Termine ab «Heute» und rechts die Meldung. Die Schrift der Meldung passt sich an: Titel und Lead erscheinen so
-gross, wie sie vollständig Platz haben, dafür wird das Foto bei Bedarf etwas flacher zugeschnitten.
-Bei starkem Frost («-13°», «-12° -15°») werden Temperatur und Prognose eine Stufe kleiner gesetzt,
-damit nichts überlappt.
+Das Raster: abgerundete Kacheln auf Schwarz («Bento»), Farbe trägt Bedeutung (Wetter, Benzin, rot für «heute» und
+was Aufmerksamkeit braucht). Kacheltitel gibt es keine, die Inhalte erklären sich selbst.
+
+**Termine:** Heute und morgen erscheinen immer und ausführlich: ein kleiner Tagestitel, ganztägige Termine als gelbe
+Chips nebeneinander, dann Zeit, Titel und Ort mit Pin. Ein laufender Termin hat einen roten Punkt («bis 13:00»).
+Spätere Tage erscheinen nur, wenn der ganze Tag Platz hat, mit einer Zeile pro Termin und dem Datum links; so wird
+nichts abgeschnitten und es braucht kein «+ 3 weitere». Feine gepunktete Linien trennen die Tage. Rechts steht das
+**Wetter am Termin** (Symbol und Temperatur zur Startzeit, aus der stündlichen Prognose): immer, wenn Titel und Ort
+daneben ganz Platz haben, sonst nur bei Regen oder Schnee. Wird es eng, wird zuerst der Ort gekürzt, dann der Titel.
+
+**Meldung:** Die Schrift passt sich an. Titel und Lead erscheinen so gross, wie sie vollständig Platz haben; dafür wird
+zuerst das Foto flacher (140 bis 100 px), erst dann die Schrift kleiner. Bei starkem Frost («-24°», «-12° -15°»)
+werden Temperatur und Prognose kleiner gesetzt, damit nichts überlappt.
 
 **Welche Meldung erscheint?** Beide SRF-Feeds sind redaktionell sortiert, das Wichtigste steht oben. Die Firmware
 führt sie zu einer Rangliste zusammen (Reciprocal Rank Fusion: was in beiden Feeds weit oben steht, kommt zuerst)
-und berücksichtigt nur News-Artikel der letzten 36 Stunden, davon die besten 24. Bei jedem Refresh erscheint eine
+und berücksichtigt nur News-Artikel der letzten 36 Stunden (ohne Quiz), davon die besten 24. Bei jedem Refresh erscheint eine
 Meldung, die noch nicht gezeigt wurde, abgestimmt auf die Tageszeit:
 
 - **Wenn ihr meistens hinschaut** (6:30–8:30, 11:30–13:00, 16:00–23:00, in `config.h` einstellbar) oder eine Taste
@@ -43,7 +52,7 @@ Meldung, die noch nicht gezeigt wurde, abgestimmt auf die Tageszeit:
 kostet die Fahrt 13 × 11,37 / 100 = 1,48 l Benzin, bei 1.75 Fr./l rund 2.59 Fr. Villoel ist mit 1.75 gegenüber
 dem Schweizer Durchschnitt von 1.83 um 8 Rp./l günstiger, die Fahrt ist also ab 2.59 / 0.08 ≈ 32,4 l bezahlt,
 aufgerundet 33 l (Preise vom 27.11.2026). Die Firmware rechnet das bei jedem Refresh mit den aktuellen Preisen
-und zeigt das Ergebnis in der Fusszeile:
+und zeigt das Ergebnis in der Benzin-Kachel:
 grün mit Häkchen («Hinfahren lohnt ab 33 l»), wenn das bei einer üblichen Tankfüllung von 50 l erreicht wird,
 sonst rot mit Kreuz («lohnt erst ab 130 l», etwa bei einem Durchschnitt von 1.77, oder «lohnt nicht», wenn
 Villoel nicht günstiger ist). Strecke, Verbrauch und Tankmenge stehen in
@@ -146,7 +155,7 @@ obwohl dieser auf dem Panel deutlich zu hell und zu blass ist.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | Der iCal-Parser der Firmware gegen die Referenz [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events): 105 Fenster zu 14 Tagen, jeder Termin mit Start, Ende, «ganztags» und Titel. Die [Testdaten](tests/data/recurring.ics) decken täglich, wöchentlich, monatlich und jährlich ab, mit INTERVAL, COUNT, UNTIL, BYDAY (auch «letzter Freitag»), BYMONTHDAY, BYMONTH, EXDATE, verschobene und abgesagte Einzeltermine, Sommerzeitwechsel, DURATION, gefaltete Zeilen und Umlaute. | 730 Vergleiche, **0 Abweichungen** |
 | gleicher Test mit dem echten Google-Kalender | 2024 bis 2027, 209 Fenster (die Kalenderdaten sind nicht im Repo) | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Der portable Kern mit AddressSanitizer und UndefinedBehaviorSanitizer: Zeilenumbruch, Kalenderwoche, Datum der Meldungen, Rangliste und Auswahl der Meldungen (Hauptzeit, dazwischen, alles gezeigt), Benzin-Parser und Lohnt-sich-Rechnung sowie 35 Bildschirmzustände: ohne Wetter, News oder Kalender, Foto 1×1, alle Werte leer, −24° und 38°, Akku leer, überlange Texte, 30 Termine, verschiedene Tageszeiten | 96 Prüfungen, **0 Fehler**, keine Speicherfehler |
+| [`tools/test_core.sh`](tools/test_core.sh) | Der portable Kern mit AddressSanitizer und UndefinedBehaviorSanitizer: Zeilenumbruch, Kalenderwoche, Datum der Meldungen, Rangliste und Auswahl der Meldungen (Quiz-Filter, Hauptzeit, dazwischen, alles gezeigt), Benzin-Parser und Lohnt-sich-Rechnung sowie 35 Bildschirmzustände: ohne Wetter, News oder Kalender, Foto 1×1, alle Werte leer, −24° und 38°, Akku leer, überlange Texte, 30 Termine, verschiedene Tageszeiten | 97 Prüfungen, **0 Fehler**, keine Speicherfehler |
 | [`tools/dither_eval.py`](tools/dither_eval.py) | Dithering-Varianten auf 13 SRF-Newsbildern und 25 freien Kodak-Testbildern, jeweils mit synthetischem Farbkeil | gleiche Rangfolge, siehe oben |
 | am Gerät | Kaltstart, Aufwachen per Timer, schnelles Wiederverbinden, Wechsel der Meldungen, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
 

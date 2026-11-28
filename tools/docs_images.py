@@ -55,11 +55,21 @@ def dashboard():
     # numbered areas
     im = up(look, 2)
     d = ImageDraw.Draw(im, "RGBA")
+    # the 4-day tile is as wide as its content: find its left edge (first light pixel after the
+    # black gutter right of the agenda tile) in the native render
+    # (row 446 is below all tile content; the gutter is the only black run of 6+ px there)
+    row = [sum(native.getpixel((x, 446))) < 60 for x in range(300, 512)]
+    fx, run = 400, 0
+    for i, dark in enumerate(row):
+        run = run + 1 if dark else 0
+        if run >= 6 and i + 1 < len(row) and not row[i + 1]:
+            fx = 300 + i + 1
+            break
     # (number, box in panel pixels, badge centre in panel pixels or None = top right corner)
-    areas = [(1, (2, 2, 496, 110), (300, 60)), (2, (508, 2, 798, 112), None),
-             (3, (2, 114, 496, 172), None), (4, (2, 180, 496, 208), (380, 195)),
-             (5, (2, 208, 496, 452), None), (6, (508, 120, 798, 452), None),
-             (7, (2, 458, 798, 479), (622, 468))]
+    areas = [(1, (2, 2, 146, 136), (128, 20)), (2, (142, 2, 518, 136), (318, 116)),
+             (3, (2, 134, 518, 226), (490, 152)), (4, (2, 224, fx - 4, 456), (fx - 30, 244)),
+             (5, (fx - 6, 224, 518, 456), (500, 244)), (6, (514, 2, 798, 376), None),
+             (7, (514, 374, 798, 456), (780, 392)), (8, (2, 458, 798, 479), (400, 468))]
     f = font(30, bold=True)
     for n, (x0, y0, x1, y1), badge in areas:
         d.rounded_rectangle((2 * x0, 2 * y0, 2 * x1, 2 * y1), 10, outline=(42, 120, 214, 255), width=5)
@@ -69,7 +79,7 @@ def dashboard():
     im.save(os.path.join(IMG, "aufbau.png"), optimize=True)
 
     # what the controller receives vs. what the panel looks like (photo + text detail)
-    box = (560, 160, 720, 265)
+    box = (530, 92, 690, 197)
     a, b = up(native.crop(box), 4), up(look.crop(box), 4)
     W, H, top, gap = a.width, a.height, 56, 24
     out = Image.new("RGB", (2 * W + gap, H + top), SURFACE)

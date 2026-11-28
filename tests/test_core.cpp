@@ -97,11 +97,13 @@ static void testNews() {
   auto mk = [&](const char* id, const char* link, time_t pub) { NewsItem n; n.title = id; n.link = link; n.guid = id; n.published = pub; return n; };
   std::vector<NewsItem> f1 = {mk("A", "/news/a", now - 3600), mk("B", "/news/b", now - 3600), mk("C", "/news/c", now - 50 * 3600),
                               mk("D", "/news/d", 0), mk("E", "/news/e", now - 1800)};
-  std::vector<NewsItem> f2 = {mk("S", "/sport/s", now), mk("E", "/news/e", now - 1800), mk("A", "/news/a", now - 3600), mk("F", "/news/f", now)};
+  std::vector<NewsItem> f2 = {mk("S", "/sport/s", now), mk("E", "/news/e", now - 1800), mk("A", "/news/a", now - 3600), mk("F", "/news/f", now),
+                              mk("Q", "/news/gesellschaft/newsquiz-der-woche", now)};
   auto pool = news::rank({f1, f2}, now, 36, 24);
   std::string order;
   for (auto& n : pool) order += n.title;
   CHECK(order.find('S') == std::string::npos, "sport filtered: %s", order.c_str());
+  CHECK(order.find('Q') == std::string::npos, "quiz filtered: %s", order.c_str());
   CHECK(order.find('C') == std::string::npos, "too old filtered: %s", order.c_str());
   CHECK(order.find('D') != std::string::npos, "no date counts as fresh: %s", order.c_str());
   CHECK(order.size() == 5, "dedupe: %s", order.c_str());
