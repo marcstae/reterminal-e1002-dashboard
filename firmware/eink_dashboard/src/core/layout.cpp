@@ -570,7 +570,8 @@ void drawAgendaTile(Canvas& c, const Model& m, int xr) {
   tile(c, M, ROW3_Y, xr - M, ROW3_H, C_WHITE);
   const Weather& w = m.weather;
   const int64_t today = tu::localDay(m.now);
-  const int X = M + 14, XR = xr - 14, Y1 = ROW3_Y + ROW3_H - 4, TX = X + 70;
+  const int X = M + 14, XR = xr - 14, Y1 = ROW3_Y + ROW3_H - 4;
+  int TX = X + 70;  // title column; set below to the widest time shown + 10 px air
   const int rowH = 23, chipH = 17, sepH = 8, labH = 16, WXW = 44;  // WXW: weather column
 
   std::vector<std::pair<int64_t, std::vector<const CalEvent*>>> days;
@@ -620,6 +621,12 @@ void drawAgendaTile(Canvas& c, const Model& m, int xr) {
       }
     }
   };
+  auto compactLabel = [&](int64_t day) {  // "MORGEN" or "SO 29."
+    int yy, mo, dd;
+    tu::civilFromDays(day, yy, mo, dd);
+    return day == today + 1 ? std::string("MORGEN")
+                            : upper(tu::WEEKDAY_SHORT[tu::weekdayMon0(day)]) + " " + std::to_string(dd) + ".";
+  };
   auto chipText = [&](const CalEvent& e, int64_t day) {
     std::string t = e.title;
     int64_t endDay = tu::localDay(e.end - 1);
@@ -661,9 +668,10 @@ void drawAgendaTile(Canvas& c, const Model& m, int xr) {
         if (e->allDay) continue;
         if (draw && y + rowH <= Y1) {
           int base = y + 17;
-          if (e->start <= m.now) {
+          if (e->start <= m.now) {  // running: red dot and "-13:00" (until 13:00)
             c.fillCircle(X + 3, base - 5, 3, C_RED);
-            text::draw(c, F_SMALL, X + 10, base, "bis " + tu::hhmm(e->end), C_RED);
+            c.fillRect(X + 9, base - 5, 7, 2, C_RED);
+            text::draw(c, F_SMALL_B, X + 19, base, tu::hhmm(e->end), C_RED);
           } else {
             text::draw(c, F_SMALL_B, X, base, tu::hhmm(e->start), C_BLACK);
           }
@@ -676,13 +684,7 @@ void drawAgendaTile(Canvas& c, const Model& m, int xr) {
       for (auto* e : list) {
         if (draw && y + rowH <= Y1) {
           int base = y + 17;
-          if (first) {
-            int yy, mo, dd;
-            tu::civilFromDays(day, yy, mo, dd);
-            std::string lab = day == today + 1 ? "MORGEN"
-                                               : upper(tu::WEEKDAY_SHORT[tu::weekdayMon0(day)]) + " " + std::to_string(dd) + ".";
-            text::draw(c, F_SMALL_B, X, base, lab, C_BLACK);
-          }
+          if (first) text::draw(c, F_SMALL_B, X, base, compactLabel(day), C_BLACK);
           if (e->allDay) chip(chipText(*e, day), TX, y, XR - TX);
           else titlePlace(*e, TX + text::draw(c, F_SMALL_B, TX, base, tu::hhmm(e->start), C_BLACK) + 8, base);
         }
@@ -699,22 +701,41 @@ void drawAgendaTile(Canvas& c, const Model& m, int xr) {
     text::draw(c, F_TEXT, X, y + 36, "Kalender nicht erreichbar", C_RED);
     return;
   }
-  for (size_t g = 0; g < days.size(); g++) {
+  // 1) which days appear, and how (the heights do not depend on the title column)
+  struct Plan { size_t g; bool detailed; };
+  std::vector<Plan> plan;
+  for (size_t g = 0, yy = y; g < days.size(); g++) {
     int64_t day = days[g].first;
     const auto& list = days[g].second;
     int sep = g ? sepH : 0;
-    bool fitsDetailed = y + sep + layDay(day, list, true, 0, false) <= Y1;
-    bool fitsCompact = y + sep + layDay(day, list, false, 0, false) <= Y1;
+    bool fitsDetailed = (int)yy + sep + layDay(day, list, true, 0, false) <= Y1;
+    bool fitsCompact = (int)yy + sep + layDay(day, list, false, 0, false) <= Y1;
     bool detailed;
     if (day == today) detailed = true;                   // always, even if it has to be cut
     else if (day == today + 1) {                         // always; compact when tight
       detailed = fitsDetailed;
-      if (!fitsDetailed && !fitsCompact && y + sep + rowH > Y1) break;
+      if (!fitsDetailed && !fitsCompact && (int)yy + sep + rowH > Y1) break;
     } else if (fitsCompact) detailed = false;            // later days: only whole days
     else break;
-    if (g) { y += 4; c.dottedHline(X, y, XR - X, C_BLACK, 1, 1); y += 4; }
-    y += layDay(day, list, detailed, y, true);
-    if (y >= Y1) break;
+    plan.push_back({g, detailed});
+    yy += sep + layDay(day, list, detailed, 0, false);
+    if ((int)yy >= Y1) break;
+  }
+  // 2) the title column starts right after the widest time (or date) shown, with 10 px air
+  int colW = 30;
+  for (auto& p : plan) {
+    int64_t day = days[p.g].first;
+    for (auto* e : days[p.g].second) {
+      if (!p.detailed) colW = std::max(colW, text::width(F_SMALL_B, compactLabel(day)));
+      else if (!e->allDay)
+        colW = std::max(colW, (e->start <= m.now ? 19 : 0) + text::width(F_SMALL_B, tu::hhmm(e->start <= m.now ? e->end : e->start)));
+    }
+  }
+  TX = X + colW + 10;
+  // 3) draw
+  for (size_t k = 0; k < plan.size(); k++) {
+    if (k) { y += 4; c.dottedHline(X, y, XR - X, C_BLACK, 1, 1); y += 4; }
+    y += layDay(days[plan[k].g].first, days[plan[k].g].second, plan[k].detailed, y, true);
   }
 }
 

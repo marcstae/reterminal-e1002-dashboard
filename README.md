@@ -26,7 +26,8 @@ Das Raster: abgerundete Kacheln auf Schwarz («Bento»), Farbe trägt Bedeutung 
 was Aufmerksamkeit braucht). Kacheltitel gibt es keine, die Inhalte erklären sich selbst.
 
 **Termine:** Heute und morgen erscheinen immer und ausführlich: ein kleiner Tagestitel, ganztägige Termine als gelbe
-Chips nebeneinander, dann Zeit, Titel und Ort mit Pin. Ein laufender Termin hat einen roten Punkt («bis 13:00»).
+Chips nebeneinander, dann Zeit, Titel und Ort mit Pin. Ein laufender Termin hat einen roten Punkt und seine Endzeit («● –13:00»). Die Titelspalte
+beginnt direkt nach der breitesten angezeigten Zeit, mit etwas Luft dazwischen.
 Spätere Tage erscheinen nur, wenn der ganze Tag Platz hat, mit einer Zeile pro Termin und dem Datum links; so wird
 nichts abgeschnitten und es braucht kein «+ 3 weitere». Feine gepunktete Linien trennen die Tage. Rechts steht das
 **Wetter am Termin** (Symbol und Temperatur zur Startzeit, aus der stündlichen Prognose): immer, wenn Titel und Ort
@@ -119,14 +120,15 @@ Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223`
 
 ## Wie es läuft
 
-<img src="docs/img/ablauf.png" width="720" alt="Zeitlicher Ablauf eines Kaltstarts: 12 s Daten, 6 s Benzinpreise, 29 s Panel-Refresh">
+<img src="docs/img/ablauf.png" width="720" alt="Zeitlicher Ablauf eines Kaltstarts: 15 s WLAN und Daten, 6 s Benzinpreise, 1,4 s Zeichnen, 29 s Panel-Refresh">
 
 - **Takt:** Aktualisierung jeweils kurz nach :00 und :30. Zwischen 23 und 6 Uhr ist Pause, nur um Mitternacht
   wechselt das Datum. Dazwischen liegt das Gerät im Deep Sleep.
-- **Pro Durchgang:** Gemessen ist ein Kaltstart nach dem Flashen ([Log](docs/logs/geraet_aufwachen.log)).
-  Die geloggten Phasen ergeben 48 s, davon 29,3 s für den Refresh des Panels und 5,8 s für die beiden
-  Benzinpreise, die im Alltag nur alle 6 bzw. 12 Stunden anfallen. Ein gewöhnlicher Durchgang dauert damit rund
-  42 s. Nicht einzeln geloggt sind Zeitabgleich und Foto-Download (die Firmware loggt das Foto inzwischen).
+- **Pro Durchgang:** Gemessen ist ein Kaltstart nach dem Flashen am 28.11.2026 ([Log](docs/logs/geraet_aufwachen.log)).
+  Die geloggten Phasen ergeben 52 s: knapp 15 s für WLAN und Downloads (zwei News-Feeds, davon 2,7 s das Foto der
+  Meldung), 6,1 s für die beiden Benzinpreise, die im Alltag nur alle 6 bzw. 12 Stunden anfallen, 1,4 s zum
+  Zeichnen und 29,3 s für den Refresh des Panels. Ein gewöhnlicher Durchgang dauert damit rund 45 s. Nicht einzeln
+  geloggt ist der Zeitabgleich.
   Das WLAN ist in rund 1,6 s verbunden, ab dem zweiten Durchgang ohne Suchlauf (Kanal und Access Point gespeichert).
 - **Benzinpreis:** Er ändert sich selten. Der Villoel-Preis wird deshalb nur alle 6 Stunden geladen, der
   Schweizer Durchschnitt des TCS (aktualisiert alle 1 bis 3 Wochen) alle 12 Stunden. Die letzten Werte bleiben über
@@ -139,10 +141,11 @@ Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223`
   ohne das Display aufzufrischen, und startet nach dem Laden von selbst. Dazu kommt die Pause per langem Tastendruck.
 - **Robust:** HTTPS mit Zertifikatsprüfung. Die letzten erfolgreichen Downloads liegen im Flash-Cache, fehlt das
   Netz, erscheinen sie mit dem Vermerk «Daten alt». Ein Watchdog schickt das Gerät nach 3 Minuten sicher schlafen.
-- **Akku:** Die Schätzung liegt bei rund 6 Wochen pro Ladung, realistisch 1 bis 2 Monate. Gerechnet ist mit
-  ca. 1 mAh pro Durchgang von rund 42 s und 35 Durchgängen pro Tag (06:00 bis 22:30 alle 30 Minuten, dazu
-  Mitternacht), dazu die Benzinabrufe mit zusammen rund 15 s pro Tag: knapp 36 mAh pro Tag. Sechs Wochen
-  entsprechen damit rund 1500 mAh nutzbarer Kapazität. Stromverbrauch und Akkukapazität sind nicht nachgemessen.
+- **Akku:** Die Schätzung liegt bei gut 5 Wochen pro Ladung (knapp 40 Tage). Gerechnet ist wie bisher mit ca. 1 mAh
+  pro 42 s Wachzeit, also rund 1,1 mAh für einen Durchgang von 45 s, und 35 Durchgängen pro Tag (06:00 bis 22:30
+  alle 30 Minuten, dazu Mitternacht), dazu die Benzinabrufe mit zusammen rund 16 s pro Tag: gut 38 mAh pro Tag. Mit
+  den bisher angenommenen rund 1500 mAh nutzbarer Kapazität reicht das für 39 Tage. Stromverbrauch und
+  Akkukapazität sind nicht nachgemessen.
 
 ## Farben und Dithering
 
@@ -183,23 +186,24 @@ im falschen Farbraum, dann wirkt das gewählte Verfahren zu dunkel.</sub>
 | [`tools/dither_eval.py`](tools/dither_eval.py) | Dithering-Varianten auf 13 SRF-Newsbildern und 25 freien Kodak-Testbildern, jeweils mit synthetischem Farbkeil | gleiche Rangfolge, siehe oben |
 | am Gerät | Kaltstart, Aufwachen per Timer, schnelles Wiederverbinden, Wechsel der Meldungen, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
 
-Der gemessene Kaltstart vom 27.11.2026 ([vollständiges Log](docs/logs/geraet_aufwachen.log)):
+Der gemessene Kaltstart vom 28.11.2026 ([vollständiges Log](docs/logs/geraet_aufwachen.log)):
 
 ```text
 == eink-dashboard boot 1, wake causes 0x1, PSRAM 8188 KB free
-battery 4.11 V (96%), indoor 23.9 C / 41 %
-Wi-Fi ok (scan, ch 1, -48 dBm) in 1600 ms
-  weather.json: 2563 bytes in 2495 ms
-  cal.ics: 81652 bytes in 2098 ms
+battery 4.16 V (100%), indoor 24.1 C / 47 %
+Wi-Fi ok (scan, ch 1, -51 dBm) in 1601 ms
+  weather.json: 2586 bytes in 2791 ms
+  cal.ics: 81936 bytes in 2216 ms
   calendar: 8 occurrences in the next 14 days
-  news.xml: 35740 bytes in 2781 ms
-  news2.xml: 45073 bytes in 2809 ms
-  news (new, look time, 1 shown, 24 top stories): Krankenkasse und Co.: Die grössten Sorgen der Schweizer
-  fuel: 23920 bytes in 1765 ms, Bleifrei 95 1.750
-  fuel average: 469266 bytes in 4026 ms, 1.83 from 24.11.2026
-rendered in 1232 ms
+  news.xml: 35891 bytes in 2735 ms
+  news2.xml: 48304 bytes in 2778 ms
+  news (new, in between, 1 shown, 24 top stories): Steht die «Ära Sánchez» vor dem Ende?
+  fuel: 23920 bytes in 1867 ms, Bleifrei 95 1.710
+  fuel average: 469266 bytes in 4240 ms, 1.83 from 24.11.2026
+  photo.jpg: 18544 bytes in 2671 ms
+rendered in 1369 ms
 panel refreshed in 29259 ms
-sleeping 338 s
+sleeping 1741 s
 ```
 
 ```bash

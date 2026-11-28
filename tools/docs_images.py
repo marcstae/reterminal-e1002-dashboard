@@ -256,7 +256,7 @@ def chart_cycle():
     for i, (name, dur, col) in enumerate(phases):
         ax.barh(0, dur - 0.08, left=x + 0.04, height=0.42, color=col, linewidth=0)
         lab = f"{name}\n{dur:.1f} s".replace(".", ",")
-        if dur > 6:
+        if dur > 8:
             ax.text(x + dur / 2, 0, lab.replace("\n", "  "), ha="center", va="center", color="white", fontweight="bold")
         else:
             ax.text(x + dur / 2, 0.36 if i % 2 == 0 else -0.36, lab, ha="center",
