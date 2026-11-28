@@ -807,26 +807,200 @@ void drawFuelTile(Canvas& c, const Model& m) {
 }
 
 // status line on black: indoor climate left; data state, battery and time of the update right
+// Status line on black: indoor climate left; hints, battery and time of the update right; in the
+// middle the daylight band - 24 hours with the day in yellow, the night in blue and a white "now"
+// mark - and the day length with its change until tomorrow.
 void drawStatusLine(Canvas& c, const Model& m) {
   const int y = STATUS_Y;
+  int left = M + 4;
   if (!isnan(m.indoorTemp)) {
     std::string s = "Innen " + fmt("%.1f", m.indoorTemp) + "\xC2\xB0";
     if (!isnan(m.indoorHum)) s += "  " + fmt("%.0f%%", m.indoorHum);
-    text::draw(c, F_SMALL, M + 4, y, s, C_WHITE);
+    left += text::draw(c, F_SMALL, left, y, s, C_WHITE);
   }
   int x = 800 - M - 4 - text::drawRight(c, F_SMALL, 800 - M - 4, y, "Stand " + tu::hhmm(m.now), C_WHITE);
-  auto pill = [&](const std::string& t) {  // red pill for what needs attention
+  auto pill = [&](const std::string& t, uint8_t col) {  // coloured pill for what needs attention
     int w = text::width(F_SMALL_B, t) + 12;
     x -= 14 + w;
-    c.fillRoundRect(x, y - 13, w, 17, 5, C_RED);
+    c.fillRoundRect(x, y - 13, w, 17, 5, col);
     text::draw(c, F_SMALL_B, x + 6, y, t, C_WHITE);
   };
   if (m.batteryPct >= 0) {
     std::string b = "Akku " + std::to_string(m.batteryPct) + "%";
-    if (m.batteryPct <= 15) pill(b);
+    if (m.batteryPct <= 15) pill(b, C_RED);
     else x -= 14 + text::drawRight(c, F_SMALL, x - 14, y, b, C_WHITE);
   }
-  if (!m.status.empty()) pill(m.status);
+  if (!m.status.empty()) pill(m.status, C_RED);
+  if (m.air.kind != AirAdvice::NONE && !m.airOverlay) pill("L\xC3\xBC" "ften", m.air.urgent ? C_RED : C_BLUE);
+
+  // daylight band
+  const Weather& w = m.weather;
+  if (!w.ok || w.days.empty() || !w.days[0].sunrise || !w.days[0].sunset) return;
+  const WeatherDay& d = w.days[0];
+  int len = (int)(d.sunset - d.sunrise);
+  std::string info = fmt("%.0f", (double)(len / 3600)) + " h " + fmt("%02.0f", (double)(len % 3600 / 60)) + " min Tageslicht";
+  if (w.days.size() > 1 && w.days[1].sunrise && w.days[1].sunset) {
+    int diff = (int)lroundf(((w.days[1].sunset - w.days[1].sunrise) - len) / 60.0f);
+    info += diff > 0 ? ", morgen +" + std::to_string(diff) + " Min." : diff < 0 ? ", morgen " + std::to_string(diff) + " Min."
+                                                                  : ", morgen gleich";
+  }
+  int a = left + 24, b = x - 24;
+  int iw = text::width(F_SMALL, info);
+  int barW = std::min(240, b - a - iw - 12);
+  if (barW < 80) { info.clear(); iw = 0; barW = std::min(240, b - a); }  // narrow: the band alone
+  if (barW < 60) return;
+  int bx = a + (b - a - barW - (iw ? iw + 12 : 0)) / 2;
+  const time_t mid = tu::localMidnight(tu::localDay(m.now));
+  auto px = [&](time_t t) { return bx + (int)lroundf((float)(t - mid) / 86400.0f * barW); };
+  const int by = y - 8, bh = 8;
+  c.fillRoundRect(bx, by, barW, bh, 4, C_BLUE);                           // night
+  int sx0 = std::max(bx, px(d.sunrise)), sx1 = std::min(bx + barW, px(d.sunset));
+  if (sx1 > sx0) c.fillRect(sx0, by, sx1 - sx0, bh, C_YELLOW);           // day
+  int nx = std::max(bx, std::min(bx + barW - 1, px(m.now)));              // now
+  c.fillRect(nx - 1, by - 4, 3, bh + 8, C_WHITE);
+  float tri[] = {nx - 4.0f, by - 7.0f, nx + 5.0f, by - 7.0f, nx + 0.5f, by - 2.0f};
+  c.fillPolygon(tri, 3, C_WHITE);
+  if (iw) text::draw(c, F_SMALL, bx + barW + 12, y, info, C_WHITE);
+}
+
+// open window with air flowing in, drawn in `ink`, about 150 x 150 px from (x, y)
+void windowGlyph(Canvas& c, int x, int y, uint8_t ink) {
+  c.roundRect(x, y, 96, 140, 6, ink, 6);                                  // frame
+  float sash[] = {x + 8.f, y + 8.f, x + 58.f, y + 30.f, x + 58.f, y + 110.f, x + 8.f, y + 132.f};
+  for (int i = 0; i < 4; i++)
+    c.thickLine(sash[2 * i], sash[2 * i + 1], sash[2 * ((i + 1) % 4)], sash[2 * ((i + 1) % 4) + 1], 5, ink);
+  c.thickLine(x + 50, y + 70, x + 40, y + 74, 4, ink);                     // handle
+  for (int k = 0; k < 3; k++) {                                            // air flowing in
+    float yy = y + 42 + 30 * k, x0 = x + 150, x1 = x + 106;
+    c.thickLine(x0, yy, x1 + 6, yy, 5, ink);
+    float head[] = {x1 + 14.f, yy - 9, x1 + 14.f, yy + 9, (float)x1, yy};
+    c.fillPolygon(head, 3, ink);
+  }
+}
+
+// The ventilation coach, big over the dashboard (the status line stays): blue for moisture, red
+// when urgent, green for cooling. Below the headline the "why": bars on the left (water in the
+// air inside and outside, the cold wall corner against the mould limit; or the temperatures),
+// a graph on the right (room humidity of the last 12 hours; or the next 12 hours outside against
+// the room, with the time window for airing). The right button hides it.
+void drawAirOverlay(Canvas& c, const Model& m) {
+  const AirAdvice& a = m.air;
+  const bool dry = a.kind == AirAdvice::DRY;
+  const uint8_t bg = dry ? (a.urgent ? C_RED : C_BLUE) : C_GREEN, ink = C_WHITE;
+  const int X0 = M, Y0 = M, X1 = 800 - M, Y1 = 452, PAD = 32;
+  c.fillRect(0, 0, 800, Y1 + 4, C_BLACK);  // no tile corner may show behind the rounded card
+  c.fillRoundRect(X0, Y0, X1 - X0, Y1 - Y0, 16, bg);
+
+  // headline
+  windowGlyph(c, X0 + PAD, Y0 + 22, ink);
+  const int TX = X0 + PAD + 190;
+  text::draw(c, F_BIG, TX, Y0 + 84, "Jetzt l\xC3\xBC" "ften", ink);
+  std::string how = dry ? std::to_string(a.minutes) + " Minuten Fenster weit auf, nicht kippen"
+                        : "Draussen ist es k\xC3\xBC" "hler: am besten quer l\xC3\xBC" "ften";
+  text::draw(c, F_HEAD, TX, Y0 + 120, how, ink);
+  std::string why = !dry ? (a.urgent ? "Es ist heiss in der Wohnung" : "Die Wohnung ist warm")
+                  : a.rhWall >= 100 ? "Kondenswasser in kalten Ecken"
+                  : a.rhWall >= 80  ? "Schimmelgefahr in kalten Ecken"
+                                    : "Die Raumluft ist zu feucht";
+  text::draw(c, F_TEXT, TX, Y0 + 148, why + (a.rain ? ", trotz Regen kurz l\xC3\xBC" "ften" : ""), ink);
+  text::drawRight(c, F_SMALL_B, X1 - PAD, Y0 + 26, "Rechte Taste: ausblenden", ink);
+
+  // left: why, as bars
+  const int PY = Y0 + 186, LX = X0 + PAD, LW = 350, BX = LX + 82, BW = 170, VX = BX + BW + 10;
+  text::draw(c, F_SMALL_B, LX, PY + 10, dry ? "WARUM L\xC3\x9C" "FTEN HILFT" : "WARUM JETZT", ink);
+  int y = PY + 24;
+  auto bar = [&](const char* label, float v, float vmax, const std::string& value, const std::string& note,
+                 int limitPct = -1) {
+    text::draw(c, F_BODY_B, LX, y + 15, label, ink);
+    c.roundRect(BX, y, BW, 20, 6, ink, 2);
+    int fw = std::max(12, std::min(BW, (int)lroundf(v / vmax * BW)));
+    bool over = limitPct >= 0 && v >= limitPct;
+    c.fillRoundRect(BX, y, fw, 20, 6, over && bg != C_RED ? C_RED : ink);
+    if (limitPct >= 0) c.fillRect(BX + BW * limitPct / 100 - 1, y - 5, 3, 30, over && bg != C_RED ? ink : C_BLACK);
+    text::draw(c, F_TEXT_B, VX, y + 16, value, ink);
+    text::draw(c, F_TINY, BX, y + 33, note, ink);
+    y += 46;
+  };
+  if (dry) {
+    float vmax = std::max(a.ahIn, a.ahOut) * 1.05f;
+    bar("Innen", a.ahIn, vmax, fmt("%.1f g", a.ahIn),
+        "Wasser je m\xC2\xB3 Luft, " + fmt("%.0f%%", a.rhIn) + " bei " + fmt("%.0f", a.tIn) + "\xC2\xB0");
+    bar("Draussen", a.ahOut, vmax, fmt("%.1f g", a.ahOut),
+        fmt("%.0f%%", a.rhOut) + " bei " + fmt("%.0f", a.tOut) + "\xC2\xB0: weniger Wasser als drinnen");
+    // over 100 % means the corner is below the dew point: water condenses there
+    bool wet = a.rhWall >= 100;
+    bar("Ecke", std::min(100.0f, a.rhWall), 100, wet ? "100%" : fmt("%.0f%%", a.rhWall),
+        "kalte Wandecke ca. " + fmt("%.0f", a.tWall) + "\xC2\xB0  |  " + (wet ? "unter Taupunkt: nass" : "Schimmel ab 80%"),
+        80);
+  } else {
+    float vmax = std::max(a.tIn, a.tOut) * 1.05f;
+    bar("Innen", a.tIn, vmax, fmt("%.1f", a.tIn) + "\xC2\xB0", fmt("%.0f%% Luftfeuchte", a.rhIn));
+    bar("Draussen", a.tOut, vmax, fmt("%.1f", a.tOut) + "\xC2\xB0", fmt("%.0f%% Luftfeuchte", a.rhOut));
+  }
+  (void)LW;
+
+  // right: a graph
+  const int GX0 = X0 + PAD + 390, GX1 = X1 - PAD, GY0 = PY + 30, GY1 = PY + 150;
+  auto axis = [&](const char* title) {
+    text::draw(c, F_SMALL_B, GX0, PY + 10, title, ink);
+    c.hline(GX0, GY1, GX1 - GX0, ink);
+  };
+  if (dry) {
+    axis("RAUMFEUCHTE, LETZTE 12 STUNDEN");
+    const float lo = 30, hi = 90;
+    auto gy = [&](float v) { return GY1 - (std::max(lo, std::min(hi, v)) - lo) / (hi - lo) * (GY1 - GY0); };
+    const time_t t0 = m.now - 12 * 3600;
+    auto gx = [&](time_t t) { return GX0 + (float)(t - t0) / (12 * 3600) * (GX1 - GX0); };
+    for (int x = GX0; x < GX1; x += 6) c.hline(x, (int)gy(60), 3, ink);  // the 60 % line
+    text::draw(c, F_TINY, GX0, (int)gy(60) - 4, "60%: ab hier zu feucht", ink);
+    std::vector<std::pair<float, float>> pts;
+    for (auto& p : m.rhHistory)
+      if (p.first >= t0 && p.first <= m.now && !isnan(p.second)) pts.push_back({gx(p.first), gy(p.second)});
+    if (!isnan(a.rhIn)) pts.push_back({(float)GX1, gy(a.rhIn)});
+    if (pts.size() >= 2) {
+      for (size_t i = 1; i < pts.size(); i++) c.thickLine(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second, 3.5f, ink);
+      for (auto& p : pts) c.fillCircle(p.first, p.second, 3, ink);
+    } else {
+      text::draw(c, F_SMALL, GX0, GY0 + 40, "Der Verlauf wird aufgezeichnet.", ink);
+    }
+    if (!isnan(a.rhIn)) text::drawRight(c, F_TEXT_B, GX1, (int)gy(a.rhIn) - 8, fmt("%.0f%%", a.rhIn), ink);
+    text::draw(c, F_TINY, GX0, GY1 + 13, "vor 12 h", ink);
+    text::drawCenter(c, F_TINY, (GX0 + GX1) / 2, GY1 + 13, "vor 6 h", ink);
+    text::drawRight(c, F_TINY, GX1, GY1 + 13, "jetzt", ink);
+  } else {
+    axis("DIE N\xC3\x84" "CHSTEN 12 STUNDEN");
+    const Weather& w = m.weather;
+    std::vector<const WeatherHour*> hs;
+    for (auto& h : w.hours)
+      if (h.t + 3600 > m.now && h.t <= m.now + 12 * 3600 && !isnan(h.temp)) hs.push_back(&h);
+    if (hs.size() >= 2) {
+      float lo = a.tIn, hi = a.tIn;
+      for (auto* h : hs) { lo = std::min(lo, h->temp); hi = std::max(hi, h->temp); }
+      lo -= 1; hi += 1;
+      auto gy = [&](float v) { return GY1 - (v - lo) / (hi - lo) * (GY1 - GY0); };
+      float step = (float)(GX1 - GX0) / (hs.size() - 1);
+      for (size_t i = 0; i < hs.size(); i++) {  // the airing window below the axis: cooler outside
+        if (hs[i]->temp > a.tIn - 1) continue;
+        int xa = std::max(GX0, (int)(GX0 + step * (i - 0.5f))), xb = std::min(GX1, (int)(GX0 + step * (i + 0.5f)) + 1);
+        c.fillRect(xa, GY1 + 3, xb - xa, 7, ink);
+      }
+      for (int x = GX0; x < GX1; x += 6) c.hline(x, (int)gy(a.tIn), 3, ink);  // inside
+      text::drawRight(c, F_TINY, GX1, (int)gy(a.tIn) - 3, "innen " + fmt("%.0f", a.tIn) + "\xC2\xB0", ink);
+      for (size_t i = 1; i < hs.size(); i++)
+        c.thickLine(GX0 + step * (i - 1), gy(hs[i - 1]->temp), GX0 + step * i, gy(hs[i]->temp), 3.5f, ink);
+      for (size_t i = 0; i < hs.size(); i += 3)
+        text::drawCenter(c, F_TINY, (int)(GX0 + step * i), GY1 + 22, tu::hhmm(hs[i]->t).substr(0, 2) + " h", ink);
+      text::draw(c, F_TINY, GX0, GY0 - 4, "Balken unten: L\xC3\xBC" "ftfenster, draussen k\xC3\xBC" "hler als drinnen", ink);
+    } else {
+      text::draw(c, F_SMALL, GX0, GY0 + 40, "Keine Stundenprognose erreichbar.", ink);
+    }
+  }
+
+  // tip
+  std::string tip = dry ? (a.tOut < 12 ? "Tipp: Heizk\xC3\xB6rper beim L\xC3\xBC" "ften zudrehen, danach wieder auf."
+                                       : "Tipp: Querl\xC3\xBC" "ften geht am schnellsten.")
+                        : "Sobald es draussen w\xC3\xA4rmer ist: Fenster zu und beschatten.";
+  text::draw(c, F_TEXT, LX, Y1 - 18, tip, ink);
 }
 
 }  // namespace
@@ -841,6 +1015,7 @@ void render(Canvas& c, const Model& m) {
   drawNewsTile(c, m);
   drawFuelTile(c, m);
   drawStatusLine(c, m);
+  if (m.airOverlay && m.air.kind != AirAdvice::NONE) drawAirOverlay(c, m);
 }
 
 void weatherIcon(Canvas& c, int code, bool day, float cx, float cy, float s) { icon(c, code, day, cx, cy, s); }

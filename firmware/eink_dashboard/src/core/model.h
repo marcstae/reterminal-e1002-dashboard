@@ -52,6 +52,17 @@ struct Photo {  // decoded RGB888 image (any size, layout crops/scales it)
   int w = 0, h = 0;
 };
 
+// Ventilation coach (see air.h): what to do and the numbers behind it
+struct AirAdvice {
+  enum Kind { NONE, DRY, COOL } kind = NONE;  // DRY: get moisture out, COOL: let cool air in
+  bool urgent = false;
+  int minutes = 0;  // airing time, 0 = as long as it stays cooler outside
+  bool rain = false;
+  float tIn = NAN, rhIn = NAN, tOut = NAN, rhOut = NAN;
+  float ahIn = NAN, ahOut = NAN;  // absolute humidity, g/m3
+  float tWall = NAN, rhWall = NAN;  // estimated at the coldest spot of an outer wall (corner, reveal)
+};
+
 struct Model {
   time_t now = 0;
 
@@ -72,6 +83,9 @@ struct Model {
   float fuelFillLitres = 50;                   // typical amount per refuel
 
   float indoorTemp = NAN, indoorHum = NAN;
+  AirAdvice air;            // ventilation coach
+  std::vector<std::pair<time_t, float>> rhHistory;  // indoor humidity of the last refreshes, oldest first
+  bool airOverlay = false;  // show it big, over the dashboard
   int batteryPct = -1;      // -1 = unknown
   bool usbPower = false;
   std::string status;       // short problem note for the footer, empty if all good

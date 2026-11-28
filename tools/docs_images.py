@@ -89,6 +89,28 @@ def dashboard():
     d.text((W + gap, 14), "Wie das Panel sie zeigt (gemessen)", font=font(26, True), fill=INK)
     out.save(os.path.join(IMG, "farben.png"), optimize=True)
 
+    # the ventilation coach, big over the dashboard (winter, humid room in an old building)
+    env = dict(os.environ, INDOOR="21.5,61", OUTDOOR="3,85")
+    now = open(os.path.join(ROOT, "host", "demo", "now.txt")).read().strip()
+    subprocess.run([os.path.join(BUILD, "preview"), "render", os.path.join(ROOT, "host", "demo"),
+                    os.path.join(BUILD, "coach"), "0", now], check=True, stdout=subprocess.DEVNULL, env=env)
+    up(Image.open(os.path.join(BUILD, "coach_look.png")).convert("RGB"), 2).save(os.path.join(IMG, "lueften.png"), optimize=True)
+    # the other variants side by side: humid room (blue), heat (green), the small hint after hiding it
+    variants = [("Feuchte Raumluft: blau", dict(INDOOR="21,63", OUTDOOR="11,72")),
+                ("Hitze, draussen kühler: grün", dict(INDOOR="27.5,50", OUTDOOR="24,55")),
+                ("Nach dem Ausblenden: Hinweis unten", dict(INDOOR="21,63", OUTDOOR="11,72", AIR_HINT="1"))]
+    tw, th, gap, top = 520, 312, 20, 40
+    sheet = Image.new("RGB", (3 * tw + 2 * gap, th + top), SURFACE)
+    d = ImageDraw.Draw(sheet)
+    for i, (label, extra) in enumerate(variants):
+        subprocess.run([os.path.join(BUILD, "preview"), "render", os.path.join(ROOT, "host", "demo"),
+                        os.path.join(BUILD, f"coach{i}"), "0", now], check=True, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, **extra))
+        im = Image.open(os.path.join(BUILD, f"coach{i}_look.png")).convert("RGB").resize((tw, th), Image.LANCZOS)
+        sheet.paste(im, (i * (tw + gap), top))
+        d.text((i * (tw + gap), 8), label, font=font(22, True), fill=INK)
+    sheet.save(os.path.join(IMG, "lueften_varianten.png"), optimize=True)
+
     subprocess.run([os.path.join(BUILD, "preview"), "icons", os.path.join(BUILD, "icons.png")], check=True)
     icons = Image.open(os.path.join(BUILD, "icons.png")).convert("RGB").crop((0, 0, 800, 280))
     up(icons, 2).save(os.path.join(IMG, "wettersymbole.png"), optimize=True)

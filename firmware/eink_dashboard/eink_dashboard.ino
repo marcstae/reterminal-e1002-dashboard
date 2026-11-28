@@ -25,6 +25,7 @@
 #include "config.h"
 #include "secrets.h"
 #include "net.h"
+#include "src/core/air.h"
 #include "src/core/canvas.h"
 #include "src/core/fuel.h"
 #include "src/core/ics.h"
@@ -45,7 +46,7 @@ static const int BAT_ADC = 1, BAT_EN = 21;
 
 // ---------------------------------------------------------------- state kept across deep sleep
 // stories shown so far (ids, oldest first) and how far the left button went back in them
-enum { NEWS_NEXT, NEWS_FORWARD, NEWS_BACK };  // what the wake-up asks for (int: Arduino prototypes)
+enum { NEWS_NEXT, NEWS_FORWARD, NEWS_BACK, NEWS_STAY };  // what the wake-up asks for (int: Arduino prototypes)
 #define NEWS_HISTORY 48  // about one day of refreshes
 RTC_DATA_ATTR uint32_t g_hist[NEWS_HISTORY];
 RTC_DATA_ATTR int g_histN = 0;
@@ -60,6 +61,16 @@ RTC_DATA_ATTR time_t g_fuelAt = 0;
 // notice is showing (Seeed: refresh at least daily, clear the screen when the device is not used)
 RTC_DATA_ATTR uint32_t g_quietS = 0;
 RTC_DATA_ATTR bool g_emptyShown = false;
+// ventilation coach: advice active at the last refresh, big reminders in a row, no big reminder
+// before this time, the big reminder is on the panel now (the right button hides it)
+RTC_DATA_ATTR bool g_airActive = false, g_airOnScreen = false;
+RTC_DATA_ATTR int g_airShows = 0;
+RTC_DATA_ATTR time_t g_airPauseUntil = 0;
+// indoor humidity of the last refreshes (for the coach's 12-hour graph), oldest first
+#define RH_HISTORY 48
+RTC_DATA_ATTR uint32_t g_rhT[RH_HISTORY];
+RTC_DATA_ATTR uint8_t g_rhV[RH_HISTORY];
+RTC_DATA_ATTR int g_rhN = 0;
 RTC_DATA_ATTR float g_fuelAvg = NAN;  // Swiss average, date of TCS's row, when it was fetched
 RTC_DATA_ATTR time_t g_fuelAvgDate = 0, g_fuelAvgAt = 0;
 
@@ -221,7 +232,8 @@ static bool longPress(int pin) {
 static void chooseStory(const std::vector<std::vector<NewsItem>>& feeds, const std::vector<NewsItem>& pool,
                         int move, Model& m) {
   bool fromHistory = false;
-  if (move == NEWS_BACK && g_histN > 0) { if (g_back < g_histN - 1) g_back++; fromHistory = true; }
+  if (move == NEWS_STAY && g_histN > 0) fromHistory = true;  // the coach was hidden: same story again
+  else if (move == NEWS_BACK && g_histN > 0) { if (g_back < g_histN - 1) g_back++; fromHistory = true; }
   else if (move == NEWS_FORWARD && g_back > 0) { g_back--; fromHistory = true; }
   else g_back = 0;
   if (fromHistory) {
@@ -268,13 +280,15 @@ void setup() {
 
   uint32_t cause = esp_sleep_get_wakeup_causes();
   int move = NEWS_NEXT, key = -1;
-  bool pause = false;  // a button held for LONG_PRESS_MS
+  bool pause = false;    // a button held for LONG_PRESS_MS
+  bool dismiss = false;  // the right button while the ventilation coach was on the panel
   if (cause & BIT(ESP_SLEEP_WAKEUP_EXT1)) {
     digitalWrite(LED_PIN, LOW);
     uint64_t st = esp_sleep_get_ext1_wakeup_status();
     move = (st & (1ULL << KEY_LEFT)) ? NEWS_BACK : NEWS_FORWARD;
     key = (st & (1ULL << KEY_LEFT)) ? KEY_LEFT : (st & (1ULL << KEY_MIDDLE)) ? KEY_MIDDLE : KEY_RIGHT;
     pause = longPress(key);
+    if (!pause && key == KEY_RIGHT && g_airOnScreen) { dismiss = true; move = NEWS_STAY; }
   }
   LOG("\n== eink-dashboard boot %u, wake causes 0x%x, PSRAM %u KB free\n", (unsigned)g_boots, (unsigned)cause,
       (unsigned)(ESP.getFreePsram() / 1024));
@@ -342,6 +356,18 @@ void setup() {
   }
   m.now = time(nullptr);
 
+  // indoor humidity history for the coach (kept across deep sleep): the earlier values, then this one
+  for (int i = 0; i < g_rhN; i++) m.rhHistory.push_back({(time_t)g_rhT[i], (float)g_rhV[i]});
+  if (!isnan(m.indoorHum) && m.now > 1735689600) {
+    if (g_rhN == RH_HISTORY) {
+      memmove(g_rhT, g_rhT + 1, sizeof(g_rhT[0]) * (RH_HISTORY - 1));
+      memmove(g_rhV, g_rhV + 1, sizeof(g_rhV[0]) * (RH_HISTORY - 1));
+      g_rhN--;
+    }
+    g_rhT[g_rhN] = (uint32_t)m.now;
+    g_rhV[g_rhN++] = (uint8_t)lroundf(m.indoorHum);
+  }
+
   // ---- downloads (falls back to cached copies)
   Buf b;
   bool cached;
@@ -404,6 +430,26 @@ void setup() {
   }
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
+
+  // ---- ventilation coach: big over the dashboard whenever there is advice, but at most twice in a
+  // row, then AIR_PAUSE_HOURS only the small hint in the status line; the right button hides it
+  {
+    const Weather& w = m.weather;
+    if (w.ok)
+      m.air = air::advise(m.indoorTemp, m.indoorHum, w.temp, w.humidity, w.wind, w.precip, AIR_FRSI, g_airActive);
+    bool active = m.air.kind != AirAdvice::NONE;
+    if (!active) { g_airShows = 0; g_airPauseUntil = 0; }
+    if (dismiss) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
+    m.airOverlay = active && m.now >= g_airPauseUntil;
+    if (m.airOverlay && ++g_airShows >= 2) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
+    g_airActive = active;
+    g_airOnScreen = m.airOverlay;
+    if (active)
+      LOG("  air: %s%s, in %.1f C %.0f %% (%.1f g), out %.1f C %.0f %% (%.1f g), wall %.1f C %.0f %%, %s\n",
+          m.air.kind == AirAdvice::DRY ? "dry out" : "cool down", m.air.urgent ? " (urgent)" : "", m.air.tIn,
+          m.air.rhIn, m.air.ahIn, m.air.tOut, m.air.rhOut, m.air.ahOut, m.air.tWall, m.air.rhWall,
+          m.airOverlay ? "big" : dismiss ? "hidden" : "hint");
+  }
 
   // ---- render + show
   uint32_t t0 = millis();

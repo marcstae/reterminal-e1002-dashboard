@@ -50,3 +50,9 @@
 // Screen care (Seeed: refresh at least once a day, clear the screen when the device is not used)
 #define BATTERY_EMPTY_PCT 5    // at or below: replace the dashboard by a blank "battery empty" notice
 #define LONG_PRESS_MS 5000     // hold any button this long: pause with a cleared screen
+
+// Ventilation coach: temperature factor fRsi of the weakest spot of the outer walls (corners,
+// window reveals). DIN 4108-2 requires >= 0.70 today; a building of 1970 (renovated 1990) is
+// assumed at 0.60. Lower = the coach warns earlier when it is cold outside.
+#define AIR_FRSI 0.60
+#define AIR_PAUSE_HOURS 3      // after two big reminders or the right button: small hint only

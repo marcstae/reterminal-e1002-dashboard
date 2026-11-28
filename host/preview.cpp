@@ -13,6 +13,7 @@
 #include <time.h>
 #include <string>
 #include <vector>
+#include "../firmware/eink_dashboard/src/core/air.h"
 #include "../firmware/eink_dashboard/src/core/canvas.h"
 #include "../firmware/eink_dashboard/src/core/dither.h"
 #include "../firmware/eink_dashboard/src/core/fuel.h"
@@ -140,6 +141,20 @@ int main(int argc, char** argv) {
   m.indoorTemp = 21.6f;  // the device fills these from its sensors
   m.indoorHum = 46;
   m.batteryPct = 87;
+  // ventilation coach; scenarios: INDOOR="21.5,60" OUTDOOR="2,85" (temperature, humidity),
+  // AIR_HINT=1 shows the small hint instead of the big overlay
+  if (const char* s = getenv("INDOOR")) sscanf(s, "%f,%f", &m.indoorTemp, &m.indoorHum);
+  if (const char* s = getenv("OUTDOOR")) {  // the hourly forecast moves along with the current value
+    float t0 = m.weather.temp;
+    sscanf(s, "%f,%f", &m.weather.temp, &m.weather.humidity);
+    for (auto& h : m.weather.hours) h.temp += m.weather.temp - t0;
+  }
+  m.air = air::advise(m.indoorTemp, m.indoorHum, m.weather.temp, m.weather.humidity, m.weather.wind,
+                      m.weather.precip, AIR_FRSI, false);
+  m.airOverlay = m.air.kind != AirAdvice::NONE && !getenv("AIR_HINT");
+  // a made-up humidity history for the preview: slowly rising to the current value
+  for (int k = 24; k >= 1; k--)
+    m.rhHistory.push_back({m.now - k * 1800, m.indoorHum - k * 0.45f + (k % 3) * 0.6f});
 
   std::vector<uint8_t> px(Canvas::W * Canvas::H);
   Canvas c(px.data());

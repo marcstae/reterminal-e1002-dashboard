@@ -1,5 +1,5 @@
 // Edge-case tests of the portable core: text, time, news ranking and selection, fuel parsers,
-// and about 35 layout states rendered to PNGs. Run with tools/test_core.sh (ASan + UBSan).
+// the ventilation coach, and about 40 layout states rendered to PNGs. Run with tools/test_core.sh (ASan + UBSan).
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +7,7 @@
 #include <time.h>
 #include <string>
 #include <vector>
+#include "air.h"
 #include "canvas.h"
 #include "dither.h"
 #include "fuel.h"
@@ -166,6 +167,38 @@ static void testFuel() {
   CHECK(isnan(fuel::parseTcsAverage(broken, strlen(broken), "Bleifrei 95", &d)), "broken tag at end");
 }
 
+// ------------------------------------------------------------------ ventilation coach
+static void testAir() {
+  // absolute humidity (reference: 20 °C / 50 % = 8.65 g/m3, 0 °C / 100 % = 4.85 g/m3)
+  CHECK(fabsf(air::absHumidity(20, 50) - 8.65f) < 0.1f, "AH 20/50 = %.2f", air::absHumidity(20, 50));
+  CHECK(fabsf(air::absHumidity(0, 100) - 4.85f) < 0.1f, "AH 0/100 = %.2f", air::absHumidity(0, 100));
+  CHECK(air::airingMinutes(-8, 0) == 4 && air::airingMinutes(2, 0) == 5 && air::airingMinutes(8, 0) == 8 &&
+            air::airingMinutes(25, 0) == 20, "airing minutes");
+  CHECK(air::airingMinutes(2, 30) < 5, "wind shortens airing");
+  // winter in an old building: humid room, cold corner well over 80 % -> urgent
+  AirAdvice a = air::advise(21.5f, 60, 2, 85, 5, 0, 0.60f, false);
+  CHECK(a.kind == AirAdvice::DRY && a.urgent, "winter 60 %% -> urgent dry (wall %.0f %%)", a.rhWall);
+  CHECK(a.tWall > 2 && a.tWall < 21.5f, "wall between outside and inside: %.1f", a.tWall);
+  // normal winter room (46 %): no advice, but a new building warns even later
+  a = air::advise(21.6f, 46, 3, 85, 5, 0, 0.60f, false);
+  CHECK(a.kind == AirAdvice::NONE, "winter 46 %% -> nothing (wall %.0f %%)", a.rhWall);
+  CHECK(air::advise(21.5f, 55, 2, 85, 5, 0, 0.60f, false).kind == AirAdvice::DRY, "old building warns at 55 %%");
+  CHECK(air::advise(21.5f, 55, 2, 85, 5, 0, 0.80f, false).kind == AirAdvice::NONE, "good insulation: 55 %% ok");
+  // humid but outside even more water (muggy summer day): airing does not help
+  CHECK(air::advise(24, 65, 28, 70, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "muggy outside -> nothing");
+  // hysteresis: 60 % starts nothing (61 % < 62), but keeps an active advice going (>= 58)
+  CHECK(air::advise(22, 61, 15, 60, 5, 0, 0.95f, false).kind == AirAdvice::NONE, "61 %% does not start");
+  CHECK(air::advise(22, 61, 15, 60, 5, 0, 0.95f, true).kind == AirAdvice::DRY, "61 %% keeps going");
+  // summer heat
+  a = air::advise(27.5f, 50, 21, 60, 5, 0, 0.60f, false);
+  CHECK(a.kind == AirAdvice::COOL && a.minutes == 0, "warm inside, cooler outside -> cool");
+  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "only 1.5 deg cooler -> nothing");
+  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, true).kind == AirAdvice::COOL, "but keeps an active one");
+  CHECK(air::advise(27.5f, 40, 22, 99, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "cooler but much muggier -> nothing");
+  CHECK(air::advise(NAN, 50, 2, 85, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "no sensor -> nothing");
+  CHECK(air::advise(21, 65, 2, 85, 5, 2.0f, 0.60f, false).rain, "rain flag");
+}
+
 // ------------------------------------------------------------------ layout under many models
 static std::vector<uint8_t> g_px(Canvas::W * Canvas::H);
 static int shot = 0;
@@ -283,6 +316,38 @@ static void testLayout(const char* dir) {
     snprintf(n, sizeof n, "at_%02d%02d", t[0], t[1]);
     render(n, y, dir);
   }
+  // ventilation coach: big (moisture, urgent, cooling), small hint, empty history
+  auto coach = [&](const char* name, float ti, float rhi, float to, float rho, bool big, bool history) {
+    Model y = base(now);
+    y.indoorTemp = ti; y.indoorHum = rhi; y.weather.temp = to; y.weather.humidity = rho;
+    for (auto& h : y.weather.hours) h.temp += to - 2.3f;
+    y.air = air::advise(ti, rhi, to, rho, y.weather.wind, 0, 0.60f, false);
+    y.airOverlay = big;
+    if (history)
+      for (int k = 24; k >= 1; k--) y.rhHistory.push_back({now - k * 1800, rhi - k * 0.4f});
+    CHECK(y.air.kind != AirAdvice::NONE, "%s: advice expected", name);
+    render(name, y, dir);
+  };
+  coach("air_urgent", 21.5f, 60, 2, 85, true, true);
+  coach("air_dry", 21, 63, 11, 72, true, true);
+  coach("air_cool", 27.5f, 50, 24, 55, true, false);
+  coach("air_hint", 21, 63, 11, 72, false, false);
+  coach("air_no_history", 21, 70, -12, 80, true, false);  // also: corner below the dew point
+  {  // heat without an hourly forecast: no graph, still the bars
+    Model y = base(now);
+    y.indoorTemp = 28; y.indoorHum = 45; y.weather.temp = 22; y.weather.humidity = 50;
+    y.weather.hours.clear();
+    y.air = air::advise(28, 45, 22, 50, 3, 0, 0.60f, false);
+    y.airOverlay = true;
+    render("air_cool_no_hours", y, dir);
+  }
+  {  // a full status line: data old, battery low and the coach hint - the daylight band gives way
+    Model y = base(now);
+    y.status = "Daten alt"; y.batteryPct = 4;
+    y.indoorTemp = 21; y.indoorHum = 63; y.weather.humidity = 72; y.weather.temp = 11;
+    y.air = air::advise(21, 63, 11, 72, 3, 0, 0.60f, false);
+    render("status_crowded", y, dir);
+  }
   // notices
   Canvas c(g_px.data());
   layout::renderNotice(c, "Akku leer", "Bitte aufladen.");
@@ -297,6 +362,7 @@ int main(int argc, char** argv) {
   testTime();
   testNews();
   testFuel();
+  testAir();
   testLayout(argc > 1 ? argv[1] : ".");
   printf("%d checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
