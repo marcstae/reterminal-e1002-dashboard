@@ -150,8 +150,8 @@ int main(int argc, char** argv) {
     for (auto& h : m.weather.hours) h.temp += m.weather.temp - t0;
   }
   m.air = air::advise(m.indoorTemp, m.indoorHum, m.weather.temp, m.weather.humidity, m.weather.wind,
-                      m.weather.precip, AIR_FRSI, false);
-  m.airOverlay = m.air.kind != AirAdvice::NONE && !getenv("AIR_HINT");
+                      m.weather.precip, AIR_FRSI, getenv("AIR_TAIL") != nullptr, air::outdoorMean24(m.weather, m.now));
+  m.airOverlay = m.air.kind != AirAdvice::NONE && !m.air.tail && !getenv("AIR_HINT");
   // a made-up humidity history for the preview: slowly rising to the current value
   for (int k = 24; k >= 1; k--)
     m.rhHistory.push_back({m.now - k * 1800, m.indoorHum - k * 0.45f + (k % 3) * 0.6f});

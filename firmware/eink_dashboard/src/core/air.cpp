@@ -15,8 +15,16 @@ int airingMinutes(float tOut, float windKmh) {
   return m < 3 ? 3 : m;
 }
 
+float outdoorMean24(const Weather& w, time_t now) {
+  float sum = 0;
+  int n = 0;
+  for (auto& h : w.hours)
+    if (h.t + 3600 > now && h.t < now + 24 * 3600 && !isnan(h.temp)) { sum += h.temp; n++; }
+  return n >= 6 ? sum / n : NAN;
+}
+
 AirAdvice advise(float tIn, float rhIn, float tOut, float rhOut, float windKmh, float precipMm, float fRsi,
-                 bool wasActive) {
+                 bool wasActive, float tOutWall) {
   AirAdvice a;
   if (isnan(tIn) || isnan(rhIn) || isnan(tOut) || isnan(rhOut)) return a;
   a.tIn = tIn; a.rhIn = rhIn; a.tOut = tOut; a.rhOut = rhOut;
@@ -24,21 +32,28 @@ AirAdvice advise(float tIn, float rhIn, float tOut, float rhOut, float windKmh, 
   a.ahOut = absHumidity(tOut, rhOut);
   a.rain = !isnan(precipMm) && precipMm >= 0.3f;
   float wind = isnan(windKmh) ? 0 : windKmh;
-  // humidity at the coldest spot of an outer wall (only colder than the room when it is colder outside)
-  a.tWall = tOut < tIn ? tOut + fRsi * (tIn - tOut) : tIn;
+  // humidity at the coldest spot of an outer wall (only colder than the room when it is colder outside);
+  // the wall follows the outdoor temperature of the day, not of the hour
+  float tw = isnan(tOutWall) ? tOut : tOutWall;
+  a.tWall = tw < tIn ? tw + fRsi * (tIn - tw) : tIn;
   a.rhWall = 100.0f * a.ahIn / absHumidity(a.tWall, 100.0f);
   // 1) moisture: humid in the room or at the cold wall, and the outdoor air really takes water away
   // (mould limit at the wall: 80 %, urgent from 85 %; in the room: 62 %, urgent from 70 %)
-  bool humid = rhIn >= (wasActive ? 58 : 62) || a.rhWall >= (wasActive ? 76 : 80);
-  if (humid && a.ahOut <= a.ahIn - 1.0f) {
+  bool start = rhIn >= 62 || a.rhWall >= 80;
+  bool keep = wasActive && (rhIn >= 58 || a.rhWall >= 76);
+  if ((start || keep) && a.ahOut <= a.ahIn - 1.0f) {
     a.kind = AirAdvice::DRY;
+    a.tail = !start;
     a.urgent = rhIn >= 70 || a.rhWall >= 85;
     a.minutes = airingMinutes(tOut, wind);
     return a;
   }
   // 2) heat: warm inside, clearly cooler outside and not muggier
-  if (tIn >= (wasActive ? 25 : 26) && tOut <= tIn - (wasActive ? 1.5f : 3.0f) && a.ahOut <= a.ahIn + 2.0f) {
+  bool hot = tIn >= 26 && tOut <= tIn - 3.0f;
+  bool warm = wasActive && tIn >= 25 && tOut <= tIn - 1.5f;
+  if ((hot || warm) && a.ahOut <= a.ahIn + 2.0f) {
     a.kind = AirAdvice::COOL;
+    a.tail = !hot;
     a.urgent = tIn >= 28;
     a.minutes = 0;
   }

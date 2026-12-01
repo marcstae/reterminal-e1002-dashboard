@@ -467,13 +467,6 @@ std::string shortDate(int64_t day) {  // "Mo 30.11."
   return b;
 }
 
-// weather condition as a colour: sun -> yellow, precipitation -> blue, everything else white
-uint8_t moodColor(int code, bool day) {
-  if ((code == 0 || code == 1) && day) return C_YELLOW;
-  if (code >= 51) return C_BLUE;
-  return C_WHITE;
-}
-
 // ---------------------------------------------------------------- tiles
 void drawDateTile(Canvas& c, const Model& m) {
   struct tm lt;
@@ -486,13 +479,12 @@ void drawDateTile(Canvas& c, const Model& m) {
              upper(tu::MONTH[lt.tm_mon]) + "  KW " + std::to_string(tu::isoWeek(m.now)), C_WHITE);
 }
 
-// weather now, the tile coloured by the sky: yellow for sun, blue for rain or snow
+// weather now: icon, temperature, feels-like, description; to the right today's max / min / rain / wind
 void drawWeatherTile(Canvas& c, const Model& m) {
   const Weather& w = m.weather;
   const int x0 = M + DATE_W + G, LX = LEFT_X1 - 140;  // LX: max / min / rain / wind list
-  uint8_t mood = w.ok ? moodColor(w.code, w.isDay) : C_WHITE;
-  uint8_t ink = mood == C_BLUE ? C_WHITE : C_BLACK;
-  tile(c, x0, ROW1_Y, LEFT_X1 - x0, ROW1_H, mood);
+  const uint8_t ink = C_BLACK;
+  tile(c, x0, ROW1_Y, LEFT_X1 - x0, ROW1_H, C_WHITE);
   if (!w.ok) {
     text::draw(c, F_TEXT, x0 + 12, ROW1_Y + 40, "Wetter nicht erreichbar", C_RED);
     return;
@@ -511,17 +503,16 @@ void drawWeatherTile(Canvas& c, const Model& m) {
   text::draw(c, F_SMALL, tx + tw + 6, ROW1_Y + 42, "gefühlt", ink);
   text::draw(c, F_TEXT_B, tx + tw + 6, ROW1_Y + 64, feels, ink);
   text::draw(c, F_TEXT_B, x0 + 12, ROW1_Y + 114, weather::describe(w.code, w.isDay), ink);
-  // today: symbol, label, value (symbols white on the blue tile)
+  // today: symbol, label, value
   const WeatherDay* d = w.days.empty() ? nullptr : &w.days[0];
-  const bool blue = mood == C_BLUE;
   const char* k[] = {"Max", "Min", "Regen", "Wind"};
   std::string v[] = {d ? deg(d->tmax) : "-", d ? deg(d->tmin) : "-",
                      d && !isnan(d->pop) ? fmt("%.0f%%", d->pop) : "-", isnan(w.wind) ? "-" : fmt("%.0f km/h", w.wind)};
   for (int i = 0; i < 4; i++) {
     int y = ROW1_Y + 30 + 23 * i;
-    if (i == 0) arrowUp(c, LX + 1, y - 1, 11, blue ? C_WHITE : C_RED);
-    if (i == 1) arrowDown(c, LX + 1, y - 1, 11, blue ? C_WHITE : C_BLUE);
-    if (i == 2) dropGlyph(c, LX, y + 1, 14, blue ? C_WHITE : C_BLUE);
+    if (i == 0) arrowUp(c, LX + 1, y - 1, 11, C_RED);
+    if (i == 1) arrowDown(c, LX + 1, y - 1, 11, C_BLUE);
+    if (i == 2) dropGlyph(c, LX, y + 1, 14, C_BLUE);
     if (i == 3) windGlyph(c, LX, y, 14, ink);
     int lw = text::draw(c, F_BODY, LX + 20, y, k[i], ink);
     // a value too wide for its row ("123 km/h") is set a size smaller
@@ -922,25 +913,35 @@ void drawAirOverlay(Canvas& c, const Model& m) {
   std::string why = !dry ? (a.urgent ? "Es ist heiss in der Wohnung" : "Die Wohnung ist warm")
                   : a.rhWall >= 100 ? "Kondenswasser in kalten Ecken"
                   : a.rhWall >= 80  ? "Schimmelgefahr in kalten Ecken"
-                                    : "Die Raumluft ist zu feucht";
+                  : a.rhIn >= 62    ? "Die Raumluft ist zu feucht"
+                                    : "Fast geschafft: noch etwas l\xC3\xBC" "ften";
   text::draw(c, F_TEXT, TX, Y0 + 148, why + (a.rain ? ", trotz Regen kurz l\xC3\xBC" "ften" : ""), ink);
-  text::drawRight(c, F_SMALL_B, X1 - PAD, Y0 + 26, "Rechte Taste: ausblenden", ink);
+  text::drawRight(c, F_SMALL_B, X1 - PAD, Y0 + 26, "Gr\xC3\xBCne Taste: ausblenden", ink);
 
-  // left: why, as bars
-  const int PY = Y0 + 186, LX = X0 + PAD, LW = 350, BX = LX + 82, BW = 170, VX = BX + BW + 10;
-  text::draw(c, F_SMALL_B, LX, PY + 10, dry ? "WARUM L\xC3\x9C" "FTEN HILFT" : "WARUM JETZT", ink);
-  int y = PY + 24;
+  // a fine line between "what to do" (above) and "why" (below)
+  for (int x = X0 + PAD; x < X1 - PAD; x += 4) c.hline(x, Y0 + 172, 2, ink);
+
+  // the "why" in two blocks with the same top and bottom: bars on the left, a graph on the right
+  const int TOP = Y0 + 188, BOT = Y1 - 22;                 // panel titles / lowest line
+  const int LX = X0 + PAD, LX1 = LX + 330;                 // left block
+  const int GX0 = LX1 + 40, GX1 = X1 - PAD;                // right block
+  text::draw(c, F_SMALL_B, LX, TOP + 10, dry ? "WARUM L\xC3\x9C" "FTEN HILFT" : "WARUM JETZT", ink);
+
+  // a bar row: label and value on one line, the bar below, the explanation under it
+  int y = TOP + 22;
+  const int ROW = 68, BH = 22;
   auto bar = [&](const char* label, float v, float vmax, const std::string& value, const std::string& note,
                  int limitPct = -1) {
-    text::draw(c, F_BODY_B, LX, y + 15, label, ink);
-    c.roundRect(BX, y, BW, 20, 6, ink, 2);
-    int fw = std::max(12, std::min(BW, (int)lroundf(v / vmax * BW)));
+    text::draw(c, F_TEXT_B, LX, y + 15, label, ink);
+    text::drawRight(c, F_TEXT_B, LX1, y + 15, value, ink);
+    int by = y + 22, bw = LX1 - LX;
+    c.roundRect(LX, by, bw, BH, 7, ink, 2);
+    int fw = std::max(14, std::min(bw, (int)lroundf(v / vmax * bw)));
     bool over = limitPct >= 0 && v >= limitPct;
-    c.fillRoundRect(BX, y, fw, 20, 6, over && bg != C_RED ? C_RED : ink);
-    if (limitPct >= 0) c.fillRect(BX + BW * limitPct / 100 - 1, y - 5, 3, 30, over && bg != C_RED ? ink : C_BLACK);
-    text::draw(c, F_TEXT_B, VX, y + 16, value, ink);
-    text::draw(c, F_TINY, BX, y + 33, note, ink);
-    y += 46;
+    c.fillRoundRect(LX, by, fw, BH, 7, over && bg != C_RED ? C_RED : ink);
+    if (limitPct >= 0) c.fillRect(LX + bw * limitPct / 100 - 1, by - 5, 3, BH + 10, over && bg != C_RED ? ink : C_BLACK);
+    text::draw(c, F_SMALL, LX, by + BH + 14, note, ink);
+    y += ROW;
   };
   if (dry) {
     float vmax = std::max(a.ahIn, a.ahOut) * 1.05f;
@@ -950,20 +951,21 @@ void drawAirOverlay(Canvas& c, const Model& m) {
         fmt("%.0f%%", a.rhOut) + " bei " + fmt("%.0f", a.tOut) + "\xC2\xB0: weniger Wasser als drinnen");
     // over 100 % means the corner is below the dew point: water condenses there
     bool wet = a.rhWall >= 100;
-    bar("Ecke", std::min(100.0f, a.rhWall), 100, wet ? "100%" : fmt("%.0f%%", a.rhWall),
-        "kalte Wandecke ca. " + fmt("%.0f", a.tWall) + "\xC2\xB0  |  " + (wet ? "unter Taupunkt: nass" : "Schimmel ab 80%"),
-        80);
+    bar("Kalte Wandecke", std::min(100.0f, a.rhWall), 100, wet ? "100%" : fmt("%.0f%%", a.rhWall),
+        "ca. " + fmt("%.0f", a.tWall) + "\xC2\xB0 warm  |  " + (wet ? "unter dem Taupunkt: nass" : "Schimmel ab 80%"), 80);
   } else {
     float vmax = std::max(a.tIn, a.tOut) * 1.05f;
     bar("Innen", a.tIn, vmax, fmt("%.1f", a.tIn) + "\xC2\xB0", fmt("%.0f%% Luftfeuchte", a.rhIn));
     bar("Draussen", a.tOut, vmax, fmt("%.1f", a.tOut) + "\xC2\xB0", fmt("%.0f%% Luftfeuchte", a.rhOut));
+    text::draw(c, F_TEXT_B, LX, y + 15, "Unterschied", ink);
+    text::drawRight(c, F_TEXT_B, LX1, y + 15, fmt("%.1f", a.tIn - a.tOut) + "\xC2\xB0 k\xC3\xBC" "hler", ink);
+    text::draw(c, F_SMALL, LX, y + 37, "draussen als drinnen", ink);
   }
-  (void)LW;
 
-  // right: a graph
-  const int GX0 = X0 + PAD + 390, GX1 = X1 - PAD, GY0 = PY + 30, GY1 = PY + 150;
+  // right: a graph over the same height
+  const int GY0 = TOP + 34, GY1 = BOT - 18;
   auto axis = [&](const char* title) {
-    text::draw(c, F_SMALL_B, GX0, PY + 10, title, ink);
+    text::draw(c, F_SMALL_B, GX0, TOP + 10, title, ink);
     c.hline(GX0, GY1, GX1 - GX0, ink);
   };
   if (dry) {
@@ -973,7 +975,8 @@ void drawAirOverlay(Canvas& c, const Model& m) {
     const time_t t0 = m.now - 12 * 3600;
     auto gx = [&](time_t t) { return GX0 + (float)(t - t0) / (12 * 3600) * (GX1 - GX0); };
     for (int x = GX0; x < GX1; x += 6) c.hline(x, (int)gy(60), 3, ink);  // the 60 % line
-    text::draw(c, F_TINY, GX0, (int)gy(60) - 4, "60%: ab hier zu feucht", ink);
+    text::draw(c, F_SMALL, GX0, (int)gy(60) - 5, "60%: ab hier zu feucht", ink);
+    for (int v : {40, 80}) text::draw(c, F_TINY, GX0, (int)gy(v) + 4, std::to_string(v) + "%", ink);
     std::vector<std::pair<float, float>> pts;
     for (auto& p : m.rhHistory)
       if (p.first >= t0 && p.first <= m.now && !isnan(p.second)) pts.push_back({gx(p.first), gy(p.second)});
@@ -982,12 +985,12 @@ void drawAirOverlay(Canvas& c, const Model& m) {
       for (size_t i = 1; i < pts.size(); i++) c.thickLine(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second, 3.5f, ink);
       for (auto& p : pts) c.fillCircle(p.first, p.second, 3, ink);
     } else {
-      text::draw(c, F_SMALL, GX0, GY0 + 40, "Der Verlauf wird aufgezeichnet.", ink);
+      text::draw(c, F_SMALL, GX0 + 36, (int)gy(50) + 5, "Der Verlauf wird aufgezeichnet.", ink);
     }
-    if (!isnan(a.rhIn)) text::drawRight(c, F_TEXT_B, GX1, (int)gy(a.rhIn) - 8, fmt("%.0f%%", a.rhIn), ink);
-    text::draw(c, F_TINY, GX0, GY1 + 13, "vor 12 h", ink);
-    text::drawCenter(c, F_TINY, (GX0 + GX1) / 2, GY1 + 13, "vor 6 h", ink);
-    text::drawRight(c, F_TINY, GX1, GY1 + 13, "jetzt", ink);
+    if (!isnan(a.rhIn)) text::drawRight(c, F_HEAD, GX1, (int)gy(a.rhIn) - 10, fmt("%.0f%%", a.rhIn), ink);
+    text::draw(c, F_SMALL, GX0, BOT, "vor 12 h", ink);
+    text::drawCenter(c, F_SMALL, (GX0 + GX1) / 2, BOT, "vor 6 h", ink);
+    text::drawRight(c, F_SMALL, GX1, BOT, "jetzt", ink);
   } else {
     axis("DIE N\xC3\x84" "CHSTEN 12 STUNDEN");
     const Weather& w = m.weather;
@@ -998,30 +1001,25 @@ void drawAirOverlay(Canvas& c, const Model& m) {
       float lo = a.tIn, hi = a.tIn;
       for (auto* h : hs) { lo = std::min(lo, h->temp); hi = std::max(hi, h->temp); }
       lo -= 1; hi += 1;
-      auto gy = [&](float v) { return GY1 - (v - lo) / (hi - lo) * (GY1 - GY0); };
+      const int PY1 = GY1 - 12;  // the airing window runs as a bar between the curve and the axis
+      auto gy = [&](float v) { return PY1 - (v - lo) / (hi - lo) * (PY1 - GY0); };
       float step = (float)(GX1 - GX0) / (hs.size() - 1);
-      for (size_t i = 0; i < hs.size(); i++) {  // the airing window below the axis: cooler outside
+      for (size_t i = 0; i < hs.size(); i++) {
         if (hs[i]->temp > a.tIn - 1) continue;
         int xa = std::max(GX0, (int)(GX0 + step * (i - 0.5f))), xb = std::min(GX1, (int)(GX0 + step * (i + 0.5f)) + 1);
-        c.fillRect(xa, GY1 + 3, xb - xa, 7, ink);
+        c.fillRect(xa, GY1 - 8, xb - xa, 8, ink);
       }
       for (int x = GX0; x < GX1; x += 6) c.hline(x, (int)gy(a.tIn), 3, ink);  // inside
-      text::drawRight(c, F_TINY, GX1, (int)gy(a.tIn) - 3, "innen " + fmt("%.0f", a.tIn) + "\xC2\xB0", ink);
+      text::drawRight(c, F_SMALL, GX1, (int)gy(a.tIn) - 5, "innen " + fmt("%.0f", a.tIn) + "\xC2\xB0", ink);
       for (size_t i = 1; i < hs.size(); i++)
         c.thickLine(GX0 + step * (i - 1), gy(hs[i - 1]->temp), GX0 + step * i, gy(hs[i]->temp), 3.5f, ink);
       for (size_t i = 0; i < hs.size(); i += 3)
-        text::drawCenter(c, F_TINY, (int)(GX0 + step * i), GY1 + 22, tu::hhmm(hs[i]->t).substr(0, 2) + " h", ink);
-      text::draw(c, F_TINY, GX0, GY0 - 4, "Balken unten: L\xC3\xBC" "ftfenster, draussen k\xC3\xBC" "hler als drinnen", ink);
+        text::drawCenter(c, F_SMALL, (int)(GX0 + step * i), BOT, tu::hhmm(hs[i]->t).substr(0, 2) + " h", ink);
+      text::draw(c, F_SMALL, GX0, GY0 - 6, "Balken unten: L\xC3\xBC" "ftfenster (draussen k\xC3\xBC" "hler)", ink);
     } else {
-      text::draw(c, F_SMALL, GX0, GY0 + 40, "Keine Stundenprognose erreichbar.", ink);
+      text::draw(c, F_SMALL, GX0, GY0 + 30, "Keine Stundenprognose erreichbar.", ink);
     }
   }
-
-  // tip
-  std::string tip = dry ? (a.tOut < 12 ? "Tipp: Heizk\xC3\xB6rper beim L\xC3\xBC" "ften zudrehen, danach wieder auf."
-                                       : "Tipp: Querl\xC3\xBC" "ften geht am schnellsten.")
-                        : "Sobald es draussen w\xC3\xA4rmer ist: Fenster zu und beschatten.";
-  text::draw(c, F_TEXT, LX, Y1 - 18, tip, ink);
 }
 
 }  // namespace

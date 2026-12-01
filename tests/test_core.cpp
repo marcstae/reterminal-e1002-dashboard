@@ -197,6 +197,21 @@ static void testAir() {
   CHECK(air::advise(27.5f, 40, 22, 99, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "cooler but much muggier -> nothing");
   CHECK(air::advise(NAN, 50, 2, 85, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "no sensor -> nothing");
   CHECK(air::advise(21, 65, 2, 85, 5, 2.0f, 0.60f, false).rain, "rain flag");
+  // the case from the wall (1 Dec 2026): 22.7 deg / 52 % inside, 6 deg / 80 % outside, the corner at
+  // about 77 %: under the start threshold. Kept on by the hysteresis only -> tail (small hint, no big one)
+  a = air::advise(22.7f, 52, 6, 80, 3, 0, 0.60f, true, 6);
+  CHECK(a.kind == AirAdvice::DRY && a.tail, "77 %% corner, was active -> tail (wall %.0f %%)", a.rhWall);
+  CHECK(air::advise(22.7f, 52, 6, 80, 3, 0, 0.60f, false, 6).kind == AirAdvice::NONE, "77 %% corner does not start");
+  CHECK(!air::advise(21.5f, 60, 2, 85, 5, 0, 0.60f, true).tail, "above the start threshold: no tail");
+  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, true).tail, "cooling kept by hysteresis: tail");
+  // the wall follows the day, not the cold morning hour: 0 deg now, but 5 deg on average
+  float cold = air::advise(22.7f, 52, 0, 85, 3, 0, 0.60f, false).rhWall;
+  float mean = air::advise(22.7f, 52, 0, 85, 3, 0, 0.60f, false, 5).rhWall;
+  CHECK(mean < cold - 3, "24-h mean gives a warmer wall: %.0f %% instead of %.0f %%", mean, cold);
+  Weather w;
+  for (int i = 0; i < 30; i++) { WeatherHour h; h.t = 1000000 + i * 3600; h.temp = i < 24 ? 4 : 40; w.hours.push_back(h); }
+  CHECK(fabsf(air::outdoorMean24(w, 1000000) - 4) < 0.01f, "mean of the next 24 h: %.2f", air::outdoorMean24(w, 1000000));
+  CHECK(isnan(air::outdoorMean24(Weather(), 1000000)), "no hours -> NAN");
 }
 
 // ------------------------------------------------------------------ layout under many models

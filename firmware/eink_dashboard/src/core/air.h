@@ -19,8 +19,14 @@ float absHumidity(float tC, float rh);  // g water per m3 of air (Magnus formula
 int airingMinutes(float tOut, float windKmh);
 
 // What to do now. fRsi: temperature factor of the weakest spot of the outer walls.
-// wasActive: the previous refresh gave advice (hysteresis, so it does not flicker).
+// wasActive: the previous refresh gave advice (hysteresis, so it does not flicker); such an advice
+// that only goes on because of the hysteresis is marked `tail` (no big reminder for it).
+// tOutWall: the outdoor temperature the wall follows - a massive wall reacts slowly, so the mean of
+// the next 24 hours, not the cold morning hour (NAN = use tOut).
 AirAdvice advise(float tIn, float rhIn, float tOut, float rhOut, float windKmh, float precipMm, float fRsi,
-                 bool wasActive);
+                 bool wasActive, float tOutWall = NAN);
+
+// Mean outdoor temperature of the next 24 hours of the hourly forecast (NAN if there is none).
+float outdoorMean24(const Weather& w, time_t now);
 
 }  // namespace air

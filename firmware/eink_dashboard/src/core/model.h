@@ -56,6 +56,7 @@ struct Photo {  // decoded RGB888 image (any size, layout crops/scales it)
 struct AirAdvice {
   enum Kind { NONE, DRY, COOL } kind = NONE;  // DRY: get moisture out, COOL: let cool air in
   bool urgent = false;
+  bool tail = false;  // only still on because of the hysteresis: no start threshold is exceeded now
   int minutes = 0;  // airing time, 0 = as long as it stays cooler outside
   bool rain = false;
   float tIn = NAN, rhIn = NAN, tOut = NAN, rhOut = NAN;

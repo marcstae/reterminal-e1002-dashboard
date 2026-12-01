@@ -436,11 +436,12 @@ void setup() {
   {
     const Weather& w = m.weather;
     if (w.ok)
-      m.air = air::advise(m.indoorTemp, m.indoorHum, w.temp, w.humidity, w.wind, w.precip, AIR_FRSI, g_airActive);
+      m.air = air::advise(m.indoorTemp, m.indoorHum, w.temp, w.humidity, w.wind, w.precip, AIR_FRSI, g_airActive,
+                          air::outdoorMean24(w, m.now));
     bool active = m.air.kind != AirAdvice::NONE;
     if (!active) { g_airShows = 0; g_airPauseUntil = 0; }
     if (dismiss) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
-    m.airOverlay = active && m.now >= g_airPauseUntil;
+    m.airOverlay = active && !m.air.tail && m.now >= g_airPauseUntil;  // only the small hint in the tail
     if (m.airOverlay && ++g_airShows >= 2) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
     g_airActive = active;
     g_airOnScreen = m.airOverlay;
@@ -448,7 +449,7 @@ void setup() {
       LOG("  air: %s%s, in %.1f C %.0f %% (%.1f g), out %.1f C %.0f %% (%.1f g), wall %.1f C %.0f %%, %s\n",
           m.air.kind == AirAdvice::DRY ? "dry out" : "cool down", m.air.urgent ? " (urgent)" : "", m.air.tIn,
           m.air.rhIn, m.air.ahIn, m.air.tOut, m.air.rhOut, m.air.ahOut, m.air.tWall, m.air.rhWall,
-          m.airOverlay ? "big" : dismiss ? "hidden" : "hint");
+          m.airOverlay ? "big" : dismiss ? "hidden" : m.air.tail ? "hint (tail)" : "hint");
   }
 
   // ---- render + show
