@@ -1,6 +1,7 @@
 // HTTPS download into PSRAM (certificate-checked) + LittleFS cache of last good copies.
 #pragma once
 #include <Arduino.h>
+#include <functional>
 
 struct Buf {  // growable PSRAM buffer, always NUL-terminated
   uint8_t* data = nullptr;
@@ -9,6 +10,11 @@ struct Buf {  // growable PSRAM buffer, always NUL-terminated
   void clear();
 };
 
+// No download starts after this many ms since boot (0 = no limit): the 3-minute watchdog must
+// still leave time for the panel refresh, even when servers hang.
+void netDeadline(uint32_t msSinceBoot);
 bool httpGet(const String& url, Buf& out, size_t maxBytes = 3 * 1024 * 1024);
-// Download; on success store in cache, on failure load the cached copy.
-bool fetchCached(const char* name, const String& url, Buf& b, bool& fromCache);
+// Download; a copy that passes `usable` is stored in the cache, otherwise the cached copy is loaded
+// (and checked the same way). `usable` may also take the data over (parse it into the model).
+bool fetchCached(const char* name, const String& url, Buf& b, bool& fromCache,
+                 const std::function<bool(const Buf&)>& usable);

@@ -15,6 +15,7 @@
 #include "news.h"
 #include "text.h"
 #include "timeutil.h"
+#include "weather.h"
 #include "fonts.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -176,41 +177,55 @@ static void testAir() {
             air::airingMinutes(25, 0) == 20, "airing minutes");
   CHECK(air::airingMinutes(2, 30) < 5, "wind shortens airing");
   // winter in an old building: humid room, cold corner well over 80 % -> urgent
-  AirAdvice a = air::advise(21.5f, 60, 2, 85, 5, 0, 0.60f, false);
+  AirAdvice a = air::advise(21.5f, 60, 2, 85, 5, 0, 0.60f, AirAdvice::NONE);
   CHECK(a.kind == AirAdvice::DRY && a.urgent, "winter 60 %% -> urgent dry (wall %.0f %%)", a.rhWall);
   CHECK(a.tWall > 2 && a.tWall < 21.5f, "wall between outside and inside: %.1f", a.tWall);
   // normal winter room (46 %): no advice, but a new building warns even later
-  a = air::advise(21.6f, 46, 3, 85, 5, 0, 0.60f, false);
+  a = air::advise(21.6f, 46, 3, 85, 5, 0, 0.60f, AirAdvice::NONE);
   CHECK(a.kind == AirAdvice::NONE, "winter 46 %% -> nothing (wall %.0f %%)", a.rhWall);
-  CHECK(air::advise(21.5f, 55, 2, 85, 5, 0, 0.60f, false).kind == AirAdvice::DRY, "old building warns at 55 %%");
-  CHECK(air::advise(21.5f, 55, 2, 85, 5, 0, 0.80f, false).kind == AirAdvice::NONE, "good insulation: 55 %% ok");
+  CHECK(air::advise(21.5f, 55, 2, 85, 5, 0, 0.60f, AirAdvice::NONE).kind == AirAdvice::DRY, "old building warns at 55 %%");
+  CHECK(air::advise(21.5f, 55, 2, 85, 5, 0, 0.80f, AirAdvice::NONE).kind == AirAdvice::NONE, "good insulation: 55 %% ok");
   // humid but outside even more water (muggy summer day): airing does not help
-  CHECK(air::advise(24, 65, 28, 70, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "muggy outside -> nothing");
+  CHECK(air::advise(24, 65, 28, 70, 5, 0, 0.60f, AirAdvice::NONE).kind == AirAdvice::NONE, "muggy outside -> nothing");
   // hysteresis: 60 % starts nothing (61 % < 62), but keeps an active advice going (>= 58)
-  CHECK(air::advise(22, 61, 15, 60, 5, 0, 0.95f, false).kind == AirAdvice::NONE, "61 %% does not start");
-  CHECK(air::advise(22, 61, 15, 60, 5, 0, 0.95f, true).kind == AirAdvice::DRY, "61 %% keeps going");
+  CHECK(air::advise(22, 61, 15, 60, 5, 0, 0.95f, AirAdvice::NONE).kind == AirAdvice::NONE, "61 %% does not start");
+  CHECK(air::advise(22, 61, 15, 60, 5, 0, 0.95f, AirAdvice::DRY).kind == AirAdvice::DRY, "61 %% keeps going");
   // summer heat
-  a = air::advise(27.5f, 50, 21, 60, 5, 0, 0.60f, false);
+  a = air::advise(27.5f, 50, 21, 60, 5, 0, 0.60f, AirAdvice::NONE);
   CHECK(a.kind == AirAdvice::COOL && a.minutes == 0, "warm inside, cooler outside -> cool");
-  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "only 1.5 deg cooler -> nothing");
-  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, true).kind == AirAdvice::COOL, "but keeps an active one");
-  CHECK(air::advise(27.5f, 40, 22, 99, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "cooler but much muggier -> nothing");
-  CHECK(air::advise(NAN, 50, 2, 85, 5, 0, 0.60f, false).kind == AirAdvice::NONE, "no sensor -> nothing");
-  CHECK(air::advise(21, 65, 2, 85, 5, 2.0f, 0.60f, false).rain, "rain flag");
+  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, AirAdvice::NONE).kind == AirAdvice::NONE, "only 1.5 deg cooler -> nothing");
+  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, AirAdvice::COOL).kind == AirAdvice::COOL, "but keeps an active one");
+  CHECK(air::advise(27.5f, 40, 22, 99, 5, 0, 0.60f, AirAdvice::NONE).kind == AirAdvice::NONE, "cooler but much muggier -> nothing");
+  CHECK(air::advise(NAN, 50, 2, 85, 5, 0, 0.60f, AirAdvice::NONE).kind == AirAdvice::NONE, "no sensor -> nothing");
+  CHECK(air::advise(21, 65, 2, 85, 5, 2.0f, 0.60f, AirAdvice::NONE).rain, "rain flag");
   // the case from the wall (1 Dec 2026): 22.7 deg / 52 % inside, 6 deg / 80 % outside, the corner at
   // about 77 %: under the start threshold. Kept on by the hysteresis only -> tail (small hint, no big one)
-  a = air::advise(22.7f, 52, 6, 80, 3, 0, 0.60f, true, 6);
+  a = air::advise(22.7f, 52, 6, 80, 3, 0, 0.60f, AirAdvice::DRY, 6);
   CHECK(a.kind == AirAdvice::DRY && a.tail, "77 %% corner, was active -> tail (wall %.0f %%)", a.rhWall);
-  CHECK(air::advise(22.7f, 52, 6, 80, 3, 0, 0.60f, false, 6).kind == AirAdvice::NONE, "77 %% corner does not start");
-  CHECK(!air::advise(21.5f, 60, 2, 85, 5, 0, 0.60f, true).tail, "above the start threshold: no tail");
-  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, true).tail, "cooling kept by hysteresis: tail");
+  CHECK(air::advise(22.7f, 52, 6, 80, 3, 0, 0.60f, AirAdvice::NONE, 6).kind == AirAdvice::NONE, "77 %% corner does not start");
+  CHECK(!air::advise(21.5f, 60, 2, 85, 5, 0, 0.60f, AirAdvice::DRY).tail, "above the start threshold: no tail");
+  CHECK(air::advise(27.5f, 50, 26, 50, 5, 0, 0.60f, AirAdvice::COOL).tail, "cooling kept by hysteresis: tail");
   // the wall follows the day, not the cold morning hour: 0 deg now, but 5 deg on average
-  float cold = air::advise(22.7f, 52, 0, 85, 3, 0, 0.60f, false).rhWall;
-  float mean = air::advise(22.7f, 52, 0, 85, 3, 0, 0.60f, false, 5).rhWall;
+  float cold = air::advise(22.7f, 52, 0, 85, 3, 0, 0.60f, AirAdvice::NONE).rhWall;
+  float mean = air::advise(22.7f, 52, 0, 85, 3, 0, 0.60f, AirAdvice::NONE, 5).rhWall;
   CHECK(mean < cold - 3, "24-h mean gives a warmer wall: %.0f %% instead of %.0f %%", mean, cold);
   Weather w;
   for (int i = 0; i < 30; i++) { WeatherHour h; h.t = 1000000 + i * 3600; h.temp = i < 24 ? 4 : 40; w.hours.push_back(h); }
-  CHECK(fabsf(air::outdoorMean24(w, 1000000) - 4) < 0.01f, "mean of the next 24 h: %.2f", air::outdoorMean24(w, 1000000));
+  CHECK(fabsf(air::outdoorMean24(w, 1000000) - 4) < 0.01f, "no past hours: mean of the next 24 h: %.2f", air::outdoorMean24(w, 1000000));
+  // with the past hours of the download: the wall follows the last 24 hours (cold front ahead: still warm)
+  Weather wp;
+  for (int i = -24; i < 24; i++) { WeatherHour h; h.t = 1000000 + i * 3600; h.temp = i <= 0 ? 10 : -6; wp.hours.push_back(h); }
+  CHECK(fabsf(air::outdoorMean24(wp, 1000000 + 600) - 10) < 0.01f, "mean of the last 24 h: %.2f", air::outdoorMean24(wp, 1000000 + 600));
+  // each kind keeps only itself going: an active cooling advice does not keep a drying one
+  a = air::advise(25.5f, 59, 20, 50, 5, 0, 0.60f, AirAdvice::COOL);
+  CHECK(a.kind == AirAdvice::COOL && a.tail, "cooling active, 59 %% -> still cooling (tail), not drying");
+  CHECK(air::advise(25.5f, 59, 20, 50, 5, 0, 0.60f, AirAdvice::DRY).kind == AirAdvice::DRY, "drying active, 59 %% -> keeps drying");
+  // an old cached download: days before today are dropped, days[0] is today
+  Weather wd;
+  time_t today = tu::localMidnight(tu::localDay(1795604420));
+  for (int i = -2; i < 3; i++) { WeatherDay d; d.date = today + i * 86400; wd.days.push_back(d); }
+  weather::dropPastDays(wd, 1795604420);
+  CHECK(wd.days.size() == 3 && wd.days[0].date == today, "past days dropped: %zu left", wd.days.size());
   CHECK(isnan(air::outdoorMean24(Weather(), 1000000)), "no hours -> NAN");
 }
 
@@ -336,7 +351,7 @@ static void testLayout(const char* dir) {
     Model y = base(now);
     y.indoorTemp = ti; y.indoorHum = rhi; y.weather.temp = to; y.weather.humidity = rho;
     for (auto& h : y.weather.hours) h.temp += to - 2.3f;
-    y.air = air::advise(ti, rhi, to, rho, y.weather.wind, 0, 0.60f, false);
+    y.air = air::advise(ti, rhi, to, rho, y.weather.wind, 0, 0.60f, AirAdvice::NONE);
     y.airOverlay = big;
     if (history)
       for (int k = 24; k >= 1; k--) y.rhHistory.push_back({now - k * 1800, rhi - k * 0.4f});
@@ -352,7 +367,7 @@ static void testLayout(const char* dir) {
     Model y = base(now);
     y.indoorTemp = 28; y.indoorHum = 45; y.weather.temp = 22; y.weather.humidity = 50;
     y.weather.hours.clear();
-    y.air = air::advise(28, 45, 22, 50, 3, 0, 0.60f, false);
+    y.air = air::advise(28, 45, 22, 50, 3, 0, 0.60f, AirAdvice::NONE);
     y.airOverlay = true;
     render("air_cool_no_hours", y, dir);
   }
@@ -360,7 +375,7 @@ static void testLayout(const char* dir) {
     Model y = base(now);
     y.status = "Daten alt"; y.batteryPct = 4;
     y.indoorTemp = 21; y.indoorHum = 63; y.weather.humidity = 72; y.weather.temp = 11;
-    y.air = air::advise(21, 63, 11, 72, 3, 0, 0.60f, false);
+    y.air = air::advise(21, 63, 11, 72, 3, 0, 0.60f, AirAdvice::NONE);
     render("status_crowded", y, dir);
   }
   // notices

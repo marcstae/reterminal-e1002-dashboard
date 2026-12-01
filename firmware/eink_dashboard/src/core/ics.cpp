@@ -227,9 +227,12 @@ void expand(std::vector<CalEvent>& out, const Raw& r, const std::vector<ITime>& 
   else if (r.duration >= 0) dur = r.duration;
   else dur = s.date ? 86400 : 0;
 
+  // all-day: count whole days, a day at the DST change has 23 or 25 hours
+  const int days = (int)((dur + 43200) / 86400);
+
   RRule rule = r.rrule.empty() ? RRule() : parseRule(r.rrule);
   if (!rule.valid) {
-    addOccurrence(out, r, s.t, s.t + dur, from, to);
+    addOccurrence(out, r, s.t, s.date ? tu::localMake(s.y, s.mo, s.d + days, 0, 0, 0) : s.t + dur, from, to);
     return;
   }
   // local wall-clock of the anchor (recurrences keep local time across DST, RFC 5545)
@@ -253,7 +256,7 @@ void expand(std::vector<CalEvent>& out, const Raw& r, const std::vector<ITime>& 
     for (auto& ex : r.exdates) if (sameInstant(ex, st, s.date)) { skip = true; break; }
     for (auto& ov : overridden) if (!skip && sameInstant(ov, st, s.date)) skip = true;
     if (skip) continue;
-    time_t en = s.date ? tu::localMake(y, m, d + (int)(dur / 86400), 0, 0, 0) : st + dur;
+    time_t en = s.date ? tu::localMake(y, m, d + days, 0, 0, 0) : st + dur;
     addOccurrence(out, r, st, en, from, to);
   }
 }

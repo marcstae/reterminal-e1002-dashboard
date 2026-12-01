@@ -913,8 +913,7 @@ void drawAirOverlay(Canvas& c, const Model& m) {
   std::string why = !dry ? (a.urgent ? "Es ist heiss in der Wohnung" : "Die Wohnung ist warm")
                   : a.rhWall >= 100 ? "Kondenswasser in kalten Ecken"
                   : a.rhWall >= 80  ? "Schimmelgefahr in kalten Ecken"
-                  : a.rhIn >= 62    ? "Die Raumluft ist zu feucht"
-                                    : "Fast geschafft: noch etwas l\xC3\xBC" "ften";
+                                    : "Die Raumluft ist zu feucht";
   text::draw(c, F_TEXT, TX, Y0 + 148, why + (a.rain ? ", trotz Regen kurz l\xC3\xBC" "ften" : ""), ink);
   text::drawRight(c, F_SMALL_B, X1 - PAD, Y0 + 26, "Gr\xC3\xBCne Taste: ausblenden", ink);
 

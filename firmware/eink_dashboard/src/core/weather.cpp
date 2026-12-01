@@ -14,7 +14,7 @@ std::string url(double lat, double lon) {
            "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,is_day"
            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
            "precipitation_sum,sunrise,sunset"
-           "&timezone=Europe%%2FZurich&timeformat=unixtime&forecast_days=6&past_hours=1&forecast_hours=36",
+           "&timezone=Europe%%2FZurich&timeformat=unixtime&forecast_days=6&past_hours=24&forecast_hours=36",
            lat, lon);
   return b;
 }
@@ -66,6 +66,11 @@ bool parse(const char* json, size_t len, Weather& w) {
   }
   w.ok = !isnan(w.temp) && !w.days.empty();
   return w.ok;
+}
+
+void dropPastDays(Weather& w, time_t now) {
+  int64_t today = tu::localDay(now);
+  while (!w.days.empty() && tu::localDay(w.days.front().date) < today) w.days.erase(w.days.begin());
 }
 
 const char* describe(int c, bool day) {

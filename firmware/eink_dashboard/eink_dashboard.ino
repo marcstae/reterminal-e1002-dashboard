@@ -20,6 +20,7 @@
 #include <GxEPD2_EPD.h>
 #include <epd7c/GxEPD2_730c_GDEP073E01.h>
 #include <esp_sleep.h>
+#include <esp_sntp.h>
 #include <esp_timer.h>
 
 #include "config.h"
@@ -61,9 +62,10 @@ RTC_DATA_ATTR time_t g_fuelAt = 0;
 // notice is showing (Seeed: refresh at least daily, clear the screen when the device is not used)
 RTC_DATA_ATTR uint32_t g_quietS = 0;
 RTC_DATA_ATTR bool g_emptyShown = false;
-// ventilation coach: advice active at the last refresh, big reminders in a row, no big reminder
-// before this time, the big reminder is on the panel now (the right button hides it)
-RTC_DATA_ATTR bool g_airActive = false, g_airOnScreen = false;
+// ventilation coach: the advice of the last refresh (AirAdvice::Kind), big reminders in a row, no big
+// reminder before this time, the big reminder is on the panel now (the right button hides it)
+RTC_DATA_ATTR int g_airKind = AirAdvice::NONE;
+RTC_DATA_ATTR bool g_airOnScreen = false;
 RTC_DATA_ATTR int g_airShows = 0;
 RTC_DATA_ATTR time_t g_airPauseUntil = 0;
 // indoor humidity of the last refreshes (for the coach's 12-hour graph), oldest first
@@ -148,6 +150,7 @@ static void showOnPanel(const uint8_t* px) {
   const size_t n = Canvas::W * Canvas::H / 2;
   uint8_t* packed = (uint8_t*)ps_malloc(n);
   if (!packed) { LOG("no memory for panel buffer\n"); return; }
+  g_airOnScreen = false;  // whatever comes now replaces the coach (the dashboard sets it again)
   for (size_t i = 0; i < n; i++) packed[i] = (NATIVE[px[2 * i] % 6] << 4) | NATIVE[px[2 * i + 1] % 6];
   hspi.begin(EPD_SCK, -1, EPD_MOSI, -1);
   epd.selectSPI(hspi, SPISettings(4000000, MSBFIRST, SPI_MODE0));
@@ -181,6 +184,18 @@ static time_t nextWake(time_t now) {
   return t;
 }
 
+// both ways into deep sleep: LED off (held), buttons wake the device (with pull-ups)
+static void armWakeUp() {
+  digitalWrite(LED_PIN, HIGH);
+  gpio_hold_en((gpio_num_t)LED_PIN);
+  uint64_t mask = (1ULL << KEY_RIGHT) | (1ULL << KEY_MIDDLE) | (1ULL << KEY_LEFT);
+  for (int p : {KEY_RIGHT, KEY_MIDDLE, KEY_LEFT}) {
+    rtc_gpio_pullup_en((gpio_num_t)p);
+    rtc_gpio_pulldown_dis((gpio_num_t)p);
+  }
+  esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
+}
+
 // seconds = 0: no timer, only a button wakes the device (pause)
 static void sleepFor(uint64_t seconds) {
   if (seconds) {
@@ -194,22 +209,16 @@ static void sleepFor(uint64_t seconds) {
   Serial.flush();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
-  digitalWrite(LED_PIN, HIGH);
-  gpio_hold_en((gpio_num_t)LED_PIN);
   if (seconds) esp_sleep_enable_timer_wakeup(seconds * 1000000ULL);
-  uint64_t mask = (1ULL << KEY_RIGHT) | (1ULL << KEY_MIDDLE) | (1ULL << KEY_LEFT);
-  for (int p : {KEY_RIGHT, KEY_MIDDLE, KEY_LEFT}) {
-    rtc_gpio_pullup_en((gpio_num_t)p);
-    rtc_gpio_pulldown_dis((gpio_num_t)p);
-  }
-  esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
+  armWakeUp();
   esp_deep_sleep_start();
 }
 
 static void watchdogFired(void*) {  // never stay awake longer than ~3 minutes
+  LOG("watchdog: still awake after 180 s, sleeping %d min\n", RETRY_MINUTES);
   g_quietS += RETRY_MINUTES * 60;
   esp_sleep_enable_timer_wakeup(RETRY_MINUTES * 60 * 1000000ULL);
-  esp_sleep_enable_ext1_wakeup((1ULL << KEY_RIGHT) | (1ULL << KEY_MIDDLE) | (1ULL << KEY_LEFT), ESP_EXT1_WAKEUP_ANY_LOW);
+  armWakeUp();
   esp_deep_sleep_start();
 }
 
@@ -237,12 +246,24 @@ static void chooseStory(const std::vector<std::vector<NewsItem>>& feeds, const s
   else if (move == NEWS_FORWARD && g_back > 0) { g_back--; fromHistory = true; }
   else g_back = 0;
   if (fromHistory) {
-    uint32_t id = g_hist[g_histN - 1 - g_back];
-    fromHistory = false;
-    for (auto& feed : feeds)
-      for (auto& n : feed)
-        if (!fromHistory && news::storyId(n) == id) { m.news = n; fromHistory = true; }
-    if (!fromHistory) g_back = 0;  // no longer in the feeds
+    // stories that left the feeds are skipped: back (and the hidden coach) go on into the past,
+    // forward towards the newest; at the oldest one still there, back stays on it
+    auto find = [&](int back) -> const NewsItem* {
+      uint32_t id = g_hist[g_histN - 1 - back];
+      for (auto& feed : feeds)
+        for (auto& n : feed)
+          if (news::storyId(n) == id) return &n;
+      return nullptr;
+    };
+    const NewsItem* hit = nullptr;
+    int dir = move == NEWS_FORWARD ? -1 : 1;
+    for (int b = g_back; !hit && b >= 0 && b < g_histN; b += dir)
+      if ((hit = find(b))) g_back = b;
+    for (int b = g_back - 1; !hit && move == NEWS_BACK && b >= 0; b--)
+      if ((hit = find(b))) g_back = b;
+    if (hit) m.news = *hit;
+    else g_back = 0;  // none of them is in the feeds any more: a new story
+    fromHistory = hit != nullptr;
   }
   // when someone usually looks (or just pressed a button): the most important story,
   // otherwise one from rank NEWS_TOP + 1 on, so the important ones are not wasted
@@ -309,6 +330,10 @@ void setup() {
   LOG("battery %.2f V (%d%%), indoor %.1f C / %.0f %%\n", volts, m.batteryPct, m.indoorTemp, m.indoorHum);
 
   uint8_t* px = (uint8_t*)ps_malloc(Canvas::W * Canvas::H);
+  if (!px) {
+    LOG("no memory for the frame\n");
+    sleepFor(RETRY_MINUTES * 60);
+  }
   Canvas canvas(px);
 
   // ---- screen care
@@ -338,23 +363,28 @@ void setup() {
 
   bool online = connectWifi();
   bool timeOk = online ? syncTime() : time(nullptr) > 1735689600;
-  if (!online) {
-    g_failures++;
-    if (g_failures < 3 || !timeOk) {
-      // also redraw at least once a day so no image stands for days (screen care)
-      if (g_failures == 3 || g_boots == 1 || g_quietS >= 20 * 3600) {
+  if (online) g_failures = 0;
+  else g_failures++;
+  // without a clock (after a power loss: no NTP answer) nothing can be shown; without Wi-Fi the
+  // first two tries are retried soon, from the third on the cached data is shown
+  if (!timeOk || (!online && g_failures < 3)) {
+    // also redraw at least once a day so no image stands for days (screen care)
+    if (g_failures == 3 || g_boots == 1 || g_quietS >= 20 * 3600) {
+      if (online)
+        layout::renderMessage(canvas, "Keine Uhrzeit",
+                              "Das Display ist im WLAN, erreicht aber keinen Zeitserver (NTP). "
+                              "Es versucht es alle paar Minuten erneut. Taste rechts = sofort neu versuchen.");
+      else
         layout::renderMessage(canvas, "Keine WLAN-Verbindung",
                               "Das Display konnte sich nicht mit dem WLAN \"" WIFI_SSID "\" verbinden. "
                               "Es versucht es alle paar Minuten erneut. Taste rechts = sofort neu versuchen.");
-        showOnPanel(px);
-      }
-      sleepFor(RETRY_MINUTES * 60);
+      showOnPanel(px);
     }
-    m.status = "offline";
-  } else {
-    g_failures = 0;
+    sleepFor(RETRY_MINUTES * 60);
   }
+  if (!online) m.status = "offline";
   m.now = time(nullptr);
+  const uint32_t nowMs = millis();
 
   // indoor humidity history for the coach (kept across deep sleep): the earlier values, then this one
   for (int i = 0; i < g_rhN; i++) m.rhHistory.push_back({(time_t)g_rhT[i], (float)g_rhV[i]});
@@ -368,26 +398,61 @@ void setup() {
     g_rhV[g_rhN++] = (uint8_t)lroundf(m.indoorHum);
   }
 
-  // ---- downloads (falls back to cached copies)
+  // ---- downloads (falls back to cached copies; "Daten alt" when online but a download failed)
+  netDeadline(100000);  // the watchdog fires at 180 s: leave time for rendering and the panel
   Buf b;
   bool cached;
-  if (fetchCached("weather.json", weather::url(PLACE_LAT, PLACE_LON).c_str(), b, cached))
-    weather::parse((const char*)b.data, b.len, m.weather);
-  if (cached) m.status = "Daten alt";
+  auto stale = [&](bool c) { if (c && online) m.status = "Daten alt"; };
+  bool weatherNow = fetchCached("weather.json", weather::url(PLACE_LAT, PLACE_LON).c_str(), b, cached,
+                                [&](const Buf& x) { return weather::parse((const char*)x.data, x.len, m.weather); });
+  weatherNow = weatherNow && !cached;  // only a fresh download tells what it is like outside now
+  weather::dropPastDays(m.weather, m.now);
+  stale(cached);
 
   time_t from = tu::localMidnight(tu::localDay(m.now));
-  if (fetchCached("cal.ics", ICS_URL, b, cached)) {
+  if (fetchCached("cal.ics", ICS_URL, b, cached,
+                  [](const Buf& x) { return strstr((const char*)x.data, "END:VCALENDAR") != nullptr; })) {
     m.events = ics::parse((const char*)b.data, b.len, from, from + CAL_DAYS * 86400);
     m.calOk = true;
     LOG("  calendar: %u occurrences in the next %d days\n", (unsigned)m.events.size(), CAL_DAYS);
   }
-  if (cached) m.status = "Daten alt";
+  stale(cached);
 
-  {
+  // ---- ventilation coach: big over the dashboard whenever there is advice, but at most twice in a
+  // row, then AIR_PAUSE_HOURS only the small hint in the status line; the right button hides it.
+  // Only with current outdoor values: with cached weather it stays as it was.
+  if (dismiss) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
+  if (weatherNow) {
+    const Weather& w = m.weather;
+    m.air = air::advise(m.indoorTemp, m.indoorHum, w.temp, w.humidity, w.wind, w.precip, AIR_FRSI,
+                        (AirAdvice::Kind)g_airKind, air::outdoorMean24(w, m.now));
+    bool active = m.air.kind != AirAdvice::NONE;
+    if (!active) { g_airShows = 0; g_airPauseUntil = 0; }
+    m.airOverlay = active && !m.air.tail && m.now >= g_airPauseUntil;  // only the small hint in the tail
+    if (m.airOverlay && ++g_airShows >= 2) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
+    g_airKind = m.air.kind;
+    if (active)
+      LOG("  air: %s%s, in %.1f C %.0f %% (%.1f g), out %.1f C %.0f %% (%.1f g), wall %.1f C %.0f %%, %s\n",
+          m.air.kind == AirAdvice::DRY ? "dry out" : "cool down", m.air.urgent ? " (urgent)" : "", m.air.tIn,
+          m.air.rhIn, m.air.ahIn, m.air.tOut, m.air.rhOut, m.air.ahOut, m.air.tWall, m.air.rhWall,
+          m.airOverlay ? "big" : dismiss ? "hidden" : m.air.tail ? "hint (tail)" : "hint");
+  }
+
+  // ---- news: not while the coach covers the dashboard, so no story is used up unseen
+  if (!m.airOverlay) {
     std::vector<std::vector<NewsItem>> feeds;
-    if (fetchCached("news.xml", NEWS_RSS_URL, b, cached)) feeds.push_back(news::parseRss((const char*)b.data, b.len));
-    if (strlen(NEWS_RSS_URL2) && fetchCached("news2.xml", NEWS_RSS_URL2, b, cached))
-      feeds.push_back(news::parseRss((const char*)b.data, b.len));
+    auto feed = [&](const Buf& x) {
+      std::vector<NewsItem> items = news::parseRss((const char*)x.data, x.len);
+      if (items.empty()) return false;
+      feeds.push_back(std::move(items));
+      return true;
+    };
+    fetchCached("news.xml", NEWS_RSS_URL, b, cached, feed);
+    stale(cached);
+    if (strlen(NEWS_RSS_URL2)) {
+      fetchCached("news2.xml", NEWS_RSS_URL2, b, cached, feed);
+      stale(cached);
+    }
     std::vector<NewsItem> pool = news::rank(feeds, m.now, NEWS_MAX_AGE_HOURS, NEWS_POOL);
     chooseStory(feeds, pool, move, m);
   }
@@ -428,29 +493,20 @@ void setup() {
     }
     img.clear();
   }
+  // after deep sleep syncTime() takes the RTC's time; NTP has normally answered during the downloads
+  if (online) {
+    // (the status reads COMPLETED only once, then it goes back to RESET: read it once per try)
+    uint32_t t0 = millis();
+    sntp_sync_status_t st;
+    while ((st = sntp_get_sync_status()) != SNTP_SYNC_STATUS_COMPLETED && millis() - t0 < 3000) delay(100);
+    bool synced = st == SNTP_SYNC_STATUS_COMPLETED;
+    time_t woke = time(nullptr) - (time_t)((millis() - nowMs) / 1000);  // the wake-up, on the corrected clock
+    if (!synced) LOG("  clock: no NTP answer, RTC time\n");
+    else if (woke != m.now) LOG("  clock: RTC was %+lld s off\n", (long long)(m.now - woke));
+    m.now = woke;
+  }
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
-
-  // ---- ventilation coach: big over the dashboard whenever there is advice, but at most twice in a
-  // row, then AIR_PAUSE_HOURS only the small hint in the status line; the right button hides it
-  {
-    const Weather& w = m.weather;
-    if (w.ok)
-      m.air = air::advise(m.indoorTemp, m.indoorHum, w.temp, w.humidity, w.wind, w.precip, AIR_FRSI, g_airActive,
-                          air::outdoorMean24(w, m.now));
-    bool active = m.air.kind != AirAdvice::NONE;
-    if (!active) { g_airShows = 0; g_airPauseUntil = 0; }
-    if (dismiss) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
-    m.airOverlay = active && !m.air.tail && m.now >= g_airPauseUntil;  // only the small hint in the tail
-    if (m.airOverlay && ++g_airShows >= 2) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
-    g_airActive = active;
-    g_airOnScreen = m.airOverlay;
-    if (active)
-      LOG("  air: %s%s, in %.1f C %.0f %% (%.1f g), out %.1f C %.0f %% (%.1f g), wall %.1f C %.0f %%, %s\n",
-          m.air.kind == AirAdvice::DRY ? "dry out" : "cool down", m.air.urgent ? " (urgent)" : "", m.air.tIn,
-          m.air.rhIn, m.air.ahIn, m.air.tOut, m.air.rhOut, m.air.ahOut, m.air.tWall, m.air.rhWall,
-          m.airOverlay ? "big" : dismiss ? "hidden" : m.air.tail ? "hint (tail)" : "hint");
-  }
 
   // ---- render + show
   uint32_t t0 = millis();
@@ -458,6 +514,7 @@ void setup() {
   image::release(m.photo);
   LOG("rendered in %u ms\n", (unsigned)(millis() - t0));
   showOnPanel(px);
+  g_airOnScreen = m.airOverlay;
   free(px);
 
   esp_timer_stop(wd);

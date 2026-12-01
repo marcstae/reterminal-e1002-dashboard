@@ -149,8 +149,11 @@ int main(int argc, char** argv) {
     sscanf(s, "%f,%f", &m.weather.temp, &m.weather.humidity);
     for (auto& h : m.weather.hours) h.temp += m.weather.temp - t0;
   }
+  // AIR_TAIL=dry|cool: that advice was active at the previous refresh (hysteresis)
+  const char* tailEnv = getenv("AIR_TAIL");
+  AirAdvice::Kind prevKind = !tailEnv ? AirAdvice::NONE : strcmp(tailEnv, "cool") == 0 ? AirAdvice::COOL : AirAdvice::DRY;
   m.air = air::advise(m.indoorTemp, m.indoorHum, m.weather.temp, m.weather.humidity, m.weather.wind,
-                      m.weather.precip, AIR_FRSI, getenv("AIR_TAIL") != nullptr, air::outdoorMean24(m.weather, m.now));
+                      m.weather.precip, AIR_FRSI, prevKind, air::outdoorMean24(m.weather, m.now));
   m.airOverlay = m.air.kind != AirAdvice::NONE && !m.air.tail && !getenv("AIR_HINT");
   // a made-up humidity history for the preview: slowly rising to the current value
   for (int k = 24; k >= 1; k--)

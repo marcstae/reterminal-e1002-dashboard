@@ -34,11 +34,19 @@ class BufStream : public Stream {  // sink for HTTPClient::writeToStream (handle
   Buf& b_;
 };
 
+static uint32_t g_deadline = 0;
+void netDeadline(uint32_t msSinceBoot) { g_deadline = msSinceBoot; }
+
 bool httpGet(const String& url, Buf& out, size_t maxBytes) {
   for (int attempt = 0; attempt < 2; attempt++) {
     out.clear();
+    if (g_deadline && millis() >= g_deadline) {
+      LOG("  no time left for downloads\n");
+      return false;
+    }
     NetworkClientSecure client;
     client.useBuiltinCACertBundle();
+    client.setHandshakeTimeout(15);  // seconds; the default of 120 s would eat the watchdog's budget
     HTTPClient http;
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.setTimeout(15000);
@@ -83,15 +91,19 @@ static bool cacheLoad(const char* name, Buf& b) {
   f.close();
   return b.len > 0;
 }
-bool fetchCached(const char* name, const String& url, Buf& b, bool& fromCache) {
+bool fetchCached(const char* name, const String& url, Buf& b, bool& fromCache,
+                 const std::function<bool(const Buf&)>& usable) {
   fromCache = false;
   uint32_t t0 = millis();
   if (httpGet(url, b)) {
-    LOG("  %s: %u bytes in %u ms\n", name, (unsigned)b.len, (unsigned)(millis() - t0));
-    cacheStore(name, b);
-    return true;
+    if (usable(b)) {  // only a complete, readable copy replaces the last good one
+      LOG("  %s: %u bytes in %u ms\n", name, (unsigned)b.len, (unsigned)(millis() - t0));
+      cacheStore(name, b);
+      return true;
+    }
+    LOG("  %s: %u bytes, not usable\n", name, (unsigned)b.len);
   }
-  fromCache = cacheLoad(name, b);
+  fromCache = cacheLoad(name, b) && usable(b);
   LOG("  %s: download failed, cache %s\n", name, fromCache ? "used" : "empty");
   return fromCache;
 }

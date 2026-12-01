@@ -64,10 +64,13 @@ Die Regeln, aus den Empfehlungen von Verbraucherzentrale, Umweltbundesamt und BF
   (bis 20 Minuten).
 - **Hitze:** ab 26 °C innen, wenn es draussen mindestens 3° kühler und nicht schwüler ist, am besten quer lüften;
   tagsüber Fenster zu und beschatten.
-- **Die Wand ist träge:** Für die Wandecke zählt das Mittel der Aussentemperatur über die nächsten 24 Stunden, nicht
-  die kalte Morgenstunde.
-- **Hysterese:** Einmal aktiv, bleibt der Coach an, bis die Ecke unter 76 % bzw. der Raum unter 58 % fällt. In diesem
-  Nachlauf erscheint nur der kleine Hinweis «Lüften», nie die grosse Meldung.
+- **Die Wand ist träge:** Für die Wandecke zählt das Mittel der Aussentemperatur der letzten 24 Stunden, nicht
+  die kalte Morgenstunde. Bei einem Kälteeinbruch ist die Wand also zuerst noch warm, nach Frost noch kalt.
+- **Hysterese:** Einmal aktiv, bleibt der Coach an, bis die Ecke unter 76 % bzw. der Raum unter 58 % fällt (bei Hitze:
+  bis innen unter 25 °C). In diesem Nachlauf erscheint nur der kleine Hinweis «Lüften», nie die grosse Meldung. Jede
+  Empfehlung hält nur sich selbst am Leben, «Hitze» verlängert nicht «Feuchte» und umgekehrt.
+- **Nur mit aktuellen Werten:** Der Coach rechnet nur mit frisch geladenem Wetter, nie mit einer alten Kopie aus dem
+  Cache. Solange die grosse Meldung das Dashboard verdeckt, wird keine SRF-Meldung verbraucht.
 - Die Rechnung ist eine Abschätzung, keine Messung an der Wand. Wer es genau wissen will, misst an einem kalten Tag
   mit einem Infrarot-Thermometer die kälteste Ecke: f<sub>Rsi</sub> = (θ<sub>Ecke</sub> − θ<sub>aussen</sub>) /
   (θ<sub>innen</sub> − θ<sub>aussen</sub>), und trägt den Wert als `AIR_FRSI` ein.
@@ -144,8 +147,12 @@ Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223`
   gezeichnet. Ohne WLAN wird spätestens nach 20 Stunden neu gezeichnet. Sinkt der Akku auf 5 %, ersetzt ein fast
   leerer Bildschirm «Akku leer» das Dashboard, bevor das Gerät ausgeht; danach prüft es nur alle 2 Stunden den Akku,
   ohne das Display aufzufrischen, und startet nach dem Laden von selbst. Dazu kommt die Pause per langem Tastendruck.
-- **Robust:** HTTPS mit Zertifikatsprüfung. Die letzten erfolgreichen Downloads liegen im Flash-Cache, fehlt das
-  Netz, erscheinen sie mit dem Vermerk «Daten alt». Ein Watchdog schickt das Gerät nach 3 Minuten sicher schlafen.
+- **Robust:** HTTPS mit Zertifikatsprüfung. Die letzten erfolgreichen Downloads liegen im Flash-Cache; nur eine
+  vollständige, lesbare Antwort ersetzt die alte Kopie. Schlägt ein Download fehl, steht «Daten alt» in der
+  Statuszeile, ohne WLAN «offline». Hängt ein Server, bricht der Verbindungsaufbau nach 15 s ab, und nach 100 s
+  beginnt kein Download mehr, damit das Display sicher aufgefrischt wird; ein Watchdog schickt das Gerät nach
+  3 Minuten sicher schlafen. Ohne Uhrzeit (nach einem Stromausfall ohne Zeitserver) zeigt es einen Hinweis statt
+  eines Dashboards vom 1. Januar 1970.
 - **Akku:** Die Schätzung liegt bei gut 5 Wochen pro Ladung (knapp 40 Tage). Gerechnet ist wie bisher mit ca. 1 mAh
   pro 42 s Wachzeit, also rund 1,1 mAh für einen Durchgang von 45 s, und 35 Durchgängen pro Tag (06:00 bis 22:30
   alle 30 Minuten, dazu Mitternacht), dazu die Benzinabrufe mit zusammen rund 16 s pro Tag: gut 38 mAh pro Tag. Mit
@@ -185,9 +192,9 @@ im falschen Farbraum, dann wirkt das gewählte Verfahren zu dunkel.</sub>
 
 | Test | Was geprüft wird | Ergebnis |
 |---|---|---|
-| [`tests/test_ics.py`](tests/test_ics.py) | Der iCal-Parser der Firmware gegen die Referenz [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events): 105 Fenster zu 14 Tagen, jeder Termin mit Start, Ende, «ganztags» und Titel. Die [Testdaten](tests/data/recurring.ics) decken täglich, wöchentlich, monatlich und jährlich ab, mit INTERVAL, COUNT, UNTIL, BYDAY (auch «letzter Freitag»), BYMONTHDAY, BYMONTH, EXDATE, verschobene und abgesagte Einzeltermine, Sommerzeitwechsel, DURATION, gefaltete Zeilen und Umlaute. | 730 Vergleiche, **0 Abweichungen** |
+| [`tests/test_ics.py`](tests/test_ics.py) | Der iCal-Parser der Firmware gegen die Referenz [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events): 105 Fenster zu 14 Tagen, jeder Termin mit Start, Ende, «ganztags» und Titel. Die [Testdaten](tests/data/recurring.ics) decken täglich, wöchentlich, monatlich und jährlich ab, mit INTERVAL, COUNT, UNTIL, BYDAY (auch «letzter Freitag»), BYMONTHDAY, BYMONTH, EXDATE, verschobene und abgesagte Einzeltermine, Sommerzeitwechsel (auch ganztägige Serien darüber), DURATION, gefaltete Zeilen und Umlaute. | 737 Vergleiche, **0 Abweichungen** |
 | gleicher Test mit dem echten Google-Kalender | 2024 bis 2027, 209 Fenster (die Kalenderdaten sind nicht im Repo) | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Der portable Kern mit AddressSanitizer und UndefinedBehaviorSanitizer: Zeilenumbruch, Kalenderwoche, Datum der Meldungen, Rangliste und Auswahl der Meldungen (Quiz-Filter, Hauptzeit, dazwischen, alles gezeigt), Benzin-Parser und Lohnt-sich-Rechnung, Lüft-Coach (absolute Feuchte, Wandecke im Altbau, Hysterese, Hitze) sowie 42 Bildschirmzustände: ohne Wetter, News oder Kalender, Foto 1×1, alle Werte leer, −24° und 38°, Akku leer, überlange Texte, 30 Termine, verschiedene Tageszeiten, alle Lüft-Varianten bis Kondenswasser, volle Statuszeile | 134 Prüfungen, **0 Fehler**, keine Speicherfehler |
+| [`tools/test_core.sh`](tools/test_core.sh) | Der portable Kern mit AddressSanitizer und UndefinedBehaviorSanitizer: Zeilenumbruch, Kalenderwoche, Datum der Meldungen, Rangliste und Auswahl der Meldungen (Quiz-Filter, Hauptzeit, dazwischen, alles gezeigt), Benzin-Parser und Lohnt-sich-Rechnung, Lüft-Coach (absolute Feuchte, Wandecke im Altbau, Mittel der letzten 24 Stunden, Hysterese je Empfehlung, Hitze), alte Wettertage sowie 42 Bildschirmzustände: ohne Wetter, News oder Kalender, Foto 1×1, alle Werte leer, −24° und 38°, Akku leer, überlange Texte, 30 Termine, verschiedene Tageszeiten, alle Lüft-Varianten bis Kondenswasser, volle Statuszeile | 138 Prüfungen, **0 Fehler**, keine Speicherfehler |
 | [`tools/dither_eval.py`](tools/dither_eval.py) | Dithering-Varianten auf 13 SRF-Newsbildern und 25 freien Kodak-Testbildern, jeweils mit synthetischem Farbkeil | gleiche Rangfolge, siehe oben |
 | am Gerät | Kaltstart, Aufwachen per Timer, schnelles Wiederverbinden, Wechsel der Meldungen, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
 
