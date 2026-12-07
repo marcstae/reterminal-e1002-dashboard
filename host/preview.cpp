@@ -7,6 +7,7 @@
 //   preview day <datadir> [now-epoch]           -> which story every refresh of that day shows
 //   preview icons <out.png>                       -> sheet of all weather icons
 //   preview ics <file.ics> <from> <to>            -> expanded events (used by tests/test_ics.py)
+#include <algorithm>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,8 +43,28 @@ static bool readFile(const std::string& p, std::string& out) {
 int main(int argc, char** argv) {
   setenv("TZ", TZ_INFO, 1);
   tzset();
+  dither::method = (dither::Method)DITHER_METHOD;  // DITHER=linear|epd overrides config.h
+  if (const char* d = getenv("DITHER")) dither::method = strcmp(d, "epd") == 0 ? dither::EPDOPTIMIZE : dither::LINEAR_SIERRA;
   if (argc < 3) { fprintf(stderr, "usage: see source\n"); return 2; }
   std::string mode = argv[1], dir = argv[2];
+  if (mode == "swatches") {  // solid colours dithered side by side: preview swatches <out.png> linear|epd r,g,b ...
+    dither::method = argc > 3 && strcmp(argv[3], "epd") == 0 ? dither::EPDOPTIMIZE : dither::LINEAR_SIERRA;
+    const int n = std::max(0, std::min(argc - 4, 6)), sw = 120, sh = 80;
+    std::vector<uint8_t> px(Canvas::W * Canvas::H), rgb(sw * sh * 3);
+    Canvas c(px.data());
+    c.fill(C_WHITE);
+    for (int k = 0; k < n; k++) {
+      int r = 0, g = 0, b = 0;
+      sscanf(argv[4 + k], "%d,%d,%d", &r, &g, &b);
+      for (int i = 0; i < sw * sh; i++) { rgb[i * 3] = (uint8_t)r; rgb[i * 3 + 1] = (uint8_t)g; rgb[i * 3 + 2] = (uint8_t)b; }
+      dither::photo(c, k * sw, 0, sw, sh, rgb.data(), sw, sh);
+    }
+    std::vector<uint8_t> look(std::max(1, n * sw) * sh * 3);
+    for (int j = 0; j < sh; j++)
+      for (int i = 0; i < n * sw; i++) dither::appearance(px[j * Canvas::W + i], &look[(j * n * sw + i) * 3]);
+    stbi_write_png(dir.c_str(), std::max(1, n * sw), sh, 3, look.data(), std::max(1, n * sw) * 3);
+    return 0;
+  }
   if (mode == "icons") {  // icon sheet with the German descriptions: preview icons <out.png>
     std::vector<uint8_t> px(Canvas::W * Canvas::H);
     Canvas c(px.data());

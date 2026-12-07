@@ -277,6 +277,67 @@ static Model base(time_t now) {
   return m;
 }
 
+// epdoptimize port: solid inputs, out-of-gamut cyan, tiny sizes, both methods through dither::photo
+static void testDither() {
+  std::vector<uint8_t> px(Canvas::W * Canvas::H);
+  Canvas c(px.data());
+  auto count = [&](int w, int h, uint8_t col) {
+    int n = 0;
+    for (int j = 0; j < h; j++)
+      for (int i = 0; i < w; i++) n += px[j * Canvas::W + i] == col;
+    return n;
+  };
+  const int W = 64, H = 48;
+  std::vector<uint8_t> img(W * H * 3);
+  auto solid = [&](uint8_t r, uint8_t g, uint8_t b) {
+    for (int i = 0; i < W * H; i++) { img[i * 3] = r; img[i * 3 + 1] = g; img[i * 3 + 2] = b; }
+    c.fill(C_WHITE);
+    dither::epdoptimize(c, 0, 0, W, H, img.data());
+  };
+  // expectations as the reference library (epdoptimize 1.4.2 in Node) gives them, pixel for pixel
+  solid(255, 255, 255);  // white: about 1 % yellow dots, nothing else
+  int white = count(W, H, C_WHITE), other = W * H - white - count(W, H, C_YELLOW);
+  CHECK(white >= W * H * 98 / 100 && other == 0, "white: %d white, %d other", white, other);
+  solid(0, 0, 0);
+  CHECK(count(W, H, C_BLACK) == W * H, "black stays black: %d", count(W, H, C_BLACK));
+  solid(0, 255, 255);  // cyan: outside the hull, mixed from blue and white only (no warm speckles)
+  CHECK(count(W, H, C_BLUE) + count(W, H, C_WHITE) == W * H && count(W, H, C_BLUE) > W * H / 3,
+        "cyan = blue + white: blue %d white %d", count(W, H, C_BLUE), count(W, H, C_WHITE));
+  solid(128, 128, 128);  // mid grey in sRGB code values: red, green, blue and white, no black
+  CHECK(count(W, H, C_BLACK) == 0 && count(W, H, C_WHITE) > W * H / 5 && count(W, H, C_RED) > W * H / 5 &&
+            count(W, H, C_GREEN) > W * H / 5 && count(W, H, C_BLUE) > W * H / 10,
+        "grey mix: k %d w %d r %d g %d b %d", count(W, H, C_BLACK), count(W, H, C_WHITE), count(W, H, C_RED),
+        count(W, H, C_GREEN), count(W, H, C_BLUE));
+  // edges: 1x1 and one column, nothing written outside
+  c.fill(C_RED);
+  uint8_t one[3] = {255, 255, 255};
+  dither::epdoptimize(c, 5, 5, 1, 1, one);
+  CHECK(px[5 * Canvas::W + 5] == C_WHITE && px[5 * Canvas::W + 6] == C_RED && px[6 * Canvas::W + 5] == C_RED, "1x1");
+  dither::epdoptimize(c, 0, 0, 1, H, img.data());
+  CHECK(px[1] == C_RED, "column stays in its column");
+  // both methods via photo() (crop + resample), same picture
+  std::vector<uint8_t> grad(200 * 100 * 3);
+  for (int j = 0; j < 100; j++)
+    for (int i = 0; i < 200; i++) {
+      uint8_t* q = &grad[(j * 200 + i) * 3];
+      q[0] = (uint8_t)(i * 255 / 199); q[1] = (uint8_t)(j * 255 / 99); q[2] = 128;
+    }
+  for (int m = 0; m < 2; m++) {
+    dither::method = m ? dither::EPDOPTIMIZE : dither::LINEAR_SIERRA;
+    c.fill(9);
+    dither::photo(c, 10, 10, 120, 80, grad.data(), 200, 100);
+    int set = 0, outside = 0;
+    for (int j = 0; j < Canvas::H; j++)
+      for (int i = 0; i < Canvas::W; i++) {
+        bool in = i >= 10 && i < 130 && j >= 10 && j < 90;
+        if (in) set += px[j * Canvas::W + i] < 6;
+        else outside += px[j * Canvas::W + i] != 9;
+      }
+    CHECK(set == 120 * 80 && outside == 0, "photo method %d: %d set, %d outside", m, set, outside);
+  }
+  dither::method = dither::LINEAR_SIERRA;
+}
+
 static void testLayout(const char* dir) {
   time_t now = tu::localMake(2026, 11, 27, 12, 10, 0);
   std::vector<uint8_t> rgb(480 * 270 * 3);
@@ -393,6 +454,7 @@ int main(int argc, char** argv) {
   testNews();
   testFuel();
   testAir();
+  testDither();
   testLayout(argc > 1 ? argv[1] : ".");
   printf("%d checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;

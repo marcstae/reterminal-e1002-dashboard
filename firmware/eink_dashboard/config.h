@@ -41,6 +41,10 @@
 #define FUEL_L100KM 11.37       // the car's average consumption
 #define FUEL_FILL_LITRES 50     // typical amount per refuel (Volvo V70, tank about 60 l, refuelled at reserve)
 
+// Photo dithering (src/core/dither.h): 0 = linear-light Sierra Lite (best by measurement),
+// 1 = paperlesspaper's epdoptimize ("balanced"), to compare on the panel
+#define DITHER_METHOD 1
+
 #define CAL_DAYS 14            // how far ahead to look for events
 #define REFRESH_MINUTES 30     // update cadence during the day (aligned to :00 / :30)
 #define NIGHT_FROM_HOUR 23     // no refresh between 23:xx ...
