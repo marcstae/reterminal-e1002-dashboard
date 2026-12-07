@@ -798,10 +798,10 @@ void drawApodTile(Canvas& c, const Model& m) {
   static_assert(APOD_W == NEWS_W, "the picture spans the tile");
   tile(c, NEWS_X, M, NEWS_W, NEWS_H, C_WHITE);
   const int X = NEWS_X + 12, TW = NEWS_W - 24, BOTTOM = M + NEWS_H - 8;
-  const int bw = text::width(F_TINY_B, "NASA APOD") + 10;
+  const int bw = text::width(F_TINY_B, "NASA") + 10;
   auto badge = [&](int bx, int by) {
     c.fillRoundRect(bx, by, bw, 16, 4, C_BLUE);
-    text::draw(c, F_TINY_B, bx + 5, by + 12, "NASA APOD", C_WHITE);
+    text::draw(c, F_TINY_B, bx + 5, by + 12, "NASA", C_WHITE);
   };
   const std::string credit = m.apodOk && !m.apod.credit.empty() ? "Bild: " + m.apod.credit : "";
   bool creditShown = false;
