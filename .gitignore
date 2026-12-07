@@ -1,5 +1,7 @@
 # private: Wi-Fi password + private calendar link
 firmware/eink_dashboard/secrets.h
+# generated for every build: firmware version + update key (tools/build_fw.sh)
+firmware/eink_dashboard/ota_build.h
 # build output (the compiled firmware contains the secrets!)
 firmware/eink_dashboard/build/
 host/build/

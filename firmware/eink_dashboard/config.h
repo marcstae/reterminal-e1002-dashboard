@@ -56,3 +56,8 @@
 // assumed at 0.60. Lower = the coach warns earlier when it is cold outside.
 #define AIR_FRSI 0.60
 #define AIR_PAUSE_HOURS 3      // after two big reminders or the right button: small hint only
+
+// Updates over the network (tools/release.sh; server and token: OTA_URL etc. in secrets.h)
+#define OTA_BOARD "reterminal-e1002"
+#define OTA_MIN_BATTERY_PCT 30    // below: no update (unknown/USB power: always)
+#define OTA_LATEST_START_MS 60000 // no update starts later in a wake-up (watchdog at 180 s)
