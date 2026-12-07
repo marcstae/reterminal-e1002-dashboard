@@ -12,7 +12,7 @@ JSON_INC="${ARDUINOJSON_SRC:-$HOME/Documents/Arduino/libraries/ArduinoJson/src}"
 mkdir -p "$OUT/obj"
 rm -f "$OUT"/*.png
 F=(-g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
-for s in canvas text timeutil ics weather news fuel air image dither layout; do
+for s in canvas text timeutil ics weather news apod fuel air image dither layout; do
   clang++ -std=c++17 "${F[@]}" -Wall -Wno-unused-function -I"$JSON_INC" -c "$CORE/$s.cpp" -o "$OUT/obj/$s.o"
 done
 clang "${F[@]}" -c "$CORE/fonts.c" -o "$OUT/obj/fonts.o"

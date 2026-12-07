@@ -7,7 +7,6 @@
 #include "timeutil.h"
 
 namespace news {
-namespace {
 
 std::string tag(const std::string& item, const char* name) {
   std::string open = std::string("<") + name + ">", close = std::string("</") + name + ">";
@@ -16,10 +15,15 @@ std::string tag(const std::string& item, const char* name) {
   a += open.size();
   size_t b = item.find(close, a);
   if (b == std::string::npos) return "";
+  while (a < b && isspace((unsigned char)item[a])) a++;  // CDATA may sit on its own line
+  while (b > a && isspace((unsigned char)item[b - 1])) b--;
   std::string v = item.substr(a, b - a);
-  if (v.compare(0, 9, "<![CDATA[") == 0 && v.size() >= 12) v = v.substr(9, v.size() - 12);
+  if (v.compare(0, 9, "<![CDATA[") == 0 && v.size() >= 12 && v.compare(v.size() - 3, 3, "]]>") == 0)
+    v = v.substr(9, v.size() - 12);
   return v;
 }
+
+namespace {
 
 std::string stripTags(const std::string& s) {
   std::string o;
@@ -31,6 +35,8 @@ std::string stripTags(const std::string& s) {
   }
   return o;
 }
+
+}  // namespace
 
 // RFC 822 date as in RSS: "Fri, 27 Nov 2026 11:55:39 +0100" -> UTC; 0 if unreadable
 time_t rfc822(const std::string& s) {
@@ -50,8 +56,6 @@ time_t rfc822(const std::string& s) {
   }
   return t;
 }
-
-}  // namespace
 
 std::vector<NewsItem> parseRss(const char* xml, size_t len) {
   std::vector<NewsItem> out;

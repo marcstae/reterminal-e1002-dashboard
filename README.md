@@ -8,6 +8,7 @@ Das Display holt sich alles selbst übers WLAN, zeichnet es neu und schläft bis
 
 - **Alles auf einen Blick:** Termine mit dem Wetter zur Startzeit, Wetter für 24 Stunden und 4 Tage, bei jedem
   Refresh eine neue SRF-Top-Meldung, Benzinpreis mit «Lohnt sich die Fahrt?», Raumklima und Tageslicht.
+- **[SRF oder NASA](#srf-oder-nasa):** Die linke Taste wechselt zwischen SRF-Meldung und Astronomiebild des Tages.
 - **[Lüft-Coach](#lüft-coach):** sagt, wann Lüften gegen Feuchte oder Hitze hilft, mit Bauphysik statt Faustregel.
 - **[Updates über das Netz](#updates-über-das-netz):** Ende zu Ende verschlüsselt, signiert, mit automatischem Rückfall.
 - **[Fotos in sechs Farben](#fotos-in-sechs-farben):** gemessenes Rasterverfahren, dazu epdoptimize zum Vergleich.
@@ -25,14 +26,15 @@ Das Display holt sich alles selbst übers WLAN, zeichnet es neu und schläft bis
 | 3 | 24 Stunden: Temperatur, Regen, Nacht minutengenau schattiert | Open-Meteo |
 | 4 | Termine, rechts das Wetter zur Startzeit | privater iCal-Link (Google Kalender) |
 | 5 | Die nächsten 4 Tage | Open-Meteo |
-| 6 | SRF-Meldung mit Foto, Dachzeile, Titel und Lead | SRF-RSS «Schweiz» und Startseite |
+| 6 | SRF-Meldung mit Foto, Dachzeile, Titel und Lead, oder das NASA-Bild des Tages | SRF-RSS «Schweiz» und Startseite, [NASA APOD](https://science.nasa.gov/apod/) |
 | 7 | Benzin bei Villoel und im Schweizer Schnitt, grün wenn sich die Fahrt lohnt | [Villoel](https://www.villoel.ch/preise/), [TCS](https://www.tcs.ch/de/camping-reisen/reiseinformationen/wissenswertes/fahrkosten-gebuehren/benzinpreise-schweiz.php) |
 | 8 | Raumklima, Tageslicht-Band, Hinweise, Akku, Zeitpunkt | SHT40, Open-Meteo, Akkuspannung |
 
 Abgerundete Kacheln auf Schwarz, ohne Titel. Farbe trägt Bedeutung: Rot für «heute» und was Aufmerksamkeit braucht,
 Grün oder Rot beim Benzin.
 
-**Tasten:** Rechts oder Mitte zeigt die nächste Meldung, links blättert zurück. Rechts blendet zudem den Lüft-Coach aus.
+**Tasten:** Rechts oder Mitte zeigt die nächste Meldung. Links wechselt zwischen SRF und dem NASA-Bild des Tages.
+Rechts blendet zudem den Lüft-Coach aus.
 **5 Sekunden halten** löscht das Bild und pausiert bis zum nächsten Tastendruck, etwa für die Ferien.
 
 <details>
@@ -75,6 +77,29 @@ Die Firmware rechnet das bei jedem Refresh mit den aktuellen Preisen. Reicht ein
 ist die Kachel grün («Hinfahren lohnt ab 33 l»), sonst rot («lohnt erst ab 130 l» oder «lohnt nicht»). Strecke,
 Verbrauch und Tankmenge stehen in `config.h`. Die nächste Tankstelle veröffentlicht keine Preise, deshalb dient
 der Schweizer Schnitt des TCS als Vergleich.
+</details>
+
+## SRF oder NASA
+
+<img src="docs/img/apod.png" width="600" alt="Links die SRF-Kachel, rechts nach einem Druck auf die linke Taste das Astronomiebild des Tages von NASA mit Datum, Bildnachweis, Titel und Erklärung">
+
+Ein Druck auf die linke Taste, und statt der SRF-Meldung erscheint das **Astronomy Picture of the Day** von NASA. Das
+Bild wird ganz gezeigt, auf Schwarz eingepasst, mit Datum, Bildnachweis, Titel und Erklärung (englisch). Ein weiterer
+Druck bringt die SRF-Meldung zurück. Die Wahl steht im NVS und übersteht Stromausfall und Updates.
+
+<details>
+<summary><b>Sparsam geladen</b></summary>
+
+- **Feed:** Der [Feed](https://science.nasa.gov/feed/apod-basic/) enthält 30 Tage und ist rund 400 KB gross. Das
+  Gerät liest nur bis zum ersten `</item>`, etwa 13 KB, und legt dann auf.
+- **Nur wenn fällig:** Ein neues Bild erscheint täglich um 05:05 UTC. Vorher bleibt das Gerät beim Feed-Eintrag
+  im Flash-Cache und lädt gar nichts.
+- **Bild in passender Grösse:** NASAs Bildserver skaliert auf Wunsch (`?w=544&h=420&fit=clip`). Statt mehrerer
+  MB kommen so rund 30 KB JPEG. Das Bild wird einmal geladen und danach aus dem Flash-Cache genommen.
+- **PNG und Video:** Einzelne Tage sind PNG, auch das dekodiert die Firmware. An einem Videotag ohne Bild
+  erscheint nur der Text.
+- **Kein Verbrauch an SRF-Meldungen:** Solange das NASA-Bild angezeigt wird, verbraucht die Firmware keine
+  SRF-Meldungen. Zurück bei SRF kommt die wichtigste noch nicht gezeigte.
 </details>
 
 ## Lüft-Coach
@@ -185,8 +210,9 @@ Verbindung. Cloudflare beendet TLS nämlich an seinem Rand.
 | Server | schreibgeschützter Container ohne Rechte, Port nur auf der Docker-Bridge |
 | Rückfall | Die neue Version bleibt nur, wenn sie online war, den Server erreicht und das Dashboard gezeichnet hat |
 
-Unter 30 % Akku gibt es kein Update. Ein Fehlschlag stört das Dashboard nie; nach drei Versuchen wartet das Gerät
-auf die nächste Version. Flash Encryption per eFuse ist bewusst nicht aktiv, weil sie unumkehrbar ist.
+Die Prüfung kostet pro Aufwachen rund 2 s, ein Update rund 15 s. Unter 30 % Akku gibt es kein Update. Ein
+Fehlschlag stört das Dashboard nie. Nach drei Fehlversuchen oder einem Rückfall wartet das Gerät auf die nächste
+Version; den Rückfall merkt es sich im NVS, das auch einen Absturz-Neustart übersteht. Flash Encryption per eFuse ist bewusst nicht aktiv, weil sie unumkehrbar ist.
 
 <details>
 <summary><b>Einrichtung und Alltag</b></summary>
@@ -203,7 +229,9 @@ auf die nächste Version. Flash Encryption per eFuse ist bewusst nicht aktiv, we
 4. **Einmal per USB flashen:** `tools/flash.sh`. Der erste Build legt die Schlüssel in `~/.config/reterminal-ota/` an.
    Diesen Ordner gut sichern, ohne ihn gehen Updates nur noch per USB.
 
-**Im Alltag:** `tools/release.sh`. Die Version ist die Bauzeit (`JJMMTTHHMM`), das Log zeigt Zeilen mit `ota:`.
+**Im Alltag:** `tools/release.sh`. Die Version ist die Bauzeit (`JJMMTTHHMM`), mindestens aber die Version auf
+dem Server plus eins. Veröffentlicht wird nur committeter Code; für Tests gibt es `RELEASE_DIRTY=1`. Der Build bricht ab,
+wenn die Rückfall-Funktion den Arduino-Core nicht wirklich ersetzt. Das Log zeigt Zeilen mit `ota:`.
 
 **Schlüssel wechseln:** `.venv/bin/python3 tools/ota_tool.py rotate`, danach `tools/flash.sh` per USB. Über das
 Netz geht das bewusst nicht: Ein verratener alter Schlüssel würde den neuen gleich mitverraten.
@@ -256,9 +284,9 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | iCal-Parser gegen [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events), 105 Zeitfenster mit Serien, Ausnahmen und Sommerzeit | 737 Vergleiche, **0 Abweichungen** |
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan: Parser, Rangliste, Lüft-Coach, Dithering und über 40 Bildschirmzustände | 146 Prüfungen, **0 Fehler** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan: Parser (auch APOD mit Videotag und abgeschnittenem Feed), Rangliste, Lüft-Coach, Dithering und über 45 Bildschirmzustände | 163 Prüfungen, **0 Fehler** |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |
-| Updates | Manipulierter Chiffretext, fremde Signatur und abgeschnittenes Image werden abgewiesen; Server-Zugriff ohne Token gibt 401 | alle abgewiesen |
+| Updates am Gerät | Installieren und Bestätigen, absichtlicher Absturz (Rückfall, kein erneuter Versuch), ein Bit im Chiffretext, ein Zeichen im Manifest, Zugriff ohne Token | alles wie erwartet, [Log](docs/logs/geraet_updates.log) |
 | am Gerät | Kaltstart, Timer, schnelles Wiederverbinden, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
 
 <details>
@@ -308,7 +336,7 @@ Log ist harmlos.
 
 ```
 firmware/eink_dashboard/   Arduino-Sketch: config.h, secrets.example.h, net.cpp (Downloads), ota.cpp (Updates)
-  src/core/                portabler Kern: Layout, iCal, Wetter, News, Benzin, Lüft-Coach, Dithering, Fonts
+  src/core/                portabler Kern: Layout, iCal, Wetter, News, NASA-Bild, Benzin, Lüft-Coach, Dithering, Fonts
 host/                      Mac-Vorschau mit demselben Kern, Demo-Daten
 server/                    Update-Server (Docker Compose, nginx)
 tests/                     Kalender- und Kern-Tests
@@ -336,5 +364,6 @@ u8g2-Fonts und Glyph-Decoder (BSD-2, olikraus) · stb_image (Public Domain / MIT
 ArduinoJson (MIT) · Sensirion SHT4x (BSD-3) · Dithering-Nachbau und Paletten-Messwerte aus
 [epdoptimize](https://github.com/paperlesspaper/epdoptimize) (Apache-2.0, paperlesspaper,
 [Lizenz und Änderungen](firmware/eink_dashboard/src/core/LICENSE-epdoptimize.txt)) · Wetter von Open-Meteo
-(CC BY 4.0) · Benzinpreise von villoel.ch und TCS (ohne Gewähr) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
+(CC BY 4.0) · Astronomiebild des Tages von [NASA APOD](https://science.nasa.gov/apod/) (Bilder mit dem
+Nachweis der jeweiligen Urheber; das Demobild ist synthetisch) · Benzinpreise von villoel.ch und TCS (ohne Gewähr) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
 · Update-Werkzeuge mit cryptography (Apache-2.0 / BSD) · Update-Server nginx (BSD-2)

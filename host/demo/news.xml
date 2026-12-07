@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0"><channel><title>Demo-Feed</title>
-<item><title>Beispielmeldung – Hier steht die Schlagzeile der aktuellen Meldung aus dem SRF-Feed «Schweiz»</title><link>https://www.srf.ch/news/schweiz/demo-1</link><description>Darunter folgt der Lead. Bei jedem Refresh erscheint eine neue Top-Meldung, mit den Tasten blätterst du vor und zurück. Bild: Kodak-Testbild.</description></item>
+<item><title>Beispielmeldung – Hier steht die Schlagzeile der aktuellen Meldung aus dem SRF-Feed «Schweiz»</title><link>https://www.srf.ch/news/schweiz/demo-1</link><description>Darunter folgt der Lead. Bei jedem Refresh erscheint eine neue Top-Meldung, die linke Taste wechselt zum NASA-Bild des Tages. Bild: Kodak-Testbild.</description></item>
 <item><title>Zweite Meldung – Beim nächsten Refresh erscheint diese Meldung</title><link>https://www.srf.ch/news/schweiz/demo-2</link><description>Erfundener Lead der zweiten Meldung.</description></item>
 <item><title>Dritte Meldung – Und danach diese</title><link>https://www.srf.ch/news/schweiz/demo-3</link><description>Erfundener Lead der dritten Meldung.</description></item>
 </channel></rss>

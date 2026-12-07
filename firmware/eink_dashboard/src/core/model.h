@@ -47,6 +47,12 @@ struct NewsItem {
   time_t published = 0;  // UTC, 0 = unknown
 };
 
+struct Apod {  // NASA Astronomy Picture of the Day (science.nasa.gov/apod)
+  std::string title, explanation, credit;
+  std::string image;     // picture without query, NASA's image server scales it; empty = none (video day)
+  time_t published = 0;  // UTC
+};
+
 struct Photo {  // decoded RGB888 image (any size, layout crops/scales it)
   const uint8_t* rgb = nullptr;
   int w = 0, h = 0;
@@ -74,7 +80,10 @@ struct Model {
 
   bool newsOk = false;
   NewsItem news;
-  Photo photo;
+  Photo photo;              // the news photo, or NASA's picture in apodMode
+  bool apodMode = false;    // the news tile shows NASA's picture of the day instead of SRF (left button)
+  bool apodOk = false;
+  Apod apod;
 
   std::string fuelLabel = "Benzin", fuelStation = "Villoel";
   float fuelPrice = NAN;    // CHF per litre at the station, NAN = unknown

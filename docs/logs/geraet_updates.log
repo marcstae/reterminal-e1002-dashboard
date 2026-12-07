@@ -1,0 +1,70 @@
+# Updates über das Netz, getestet am Gerät am 07.12.2026 (Auszug, Zeilen mit ota: und Zyklus)
+
+## Update installieren (vor der extern-C-Korrektur: sofort bestätigt)
+== eink-dashboard 2612071612 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071612, server has 2612071616 (36a27ff+) in 2025 ms
+ota: 2612071616 (1474720 bytes) checked and installed in 14020 ms
+restarting into the new firmware
+== eink-dashboard 2612071616 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071616, server has 2612071616 (36a27ff+) in 1934 ms
+rendered in 2061 ms
+panel refreshed in 29258 ms
+sleeping 696 s
+
+## Update installieren, erst nach dem Zeichnen bestätigt
+== eink-dashboard 2612071616 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071616, server has 2612071621 (36a27ff+) in 1979 ms
+ota: 2612071621 (1474720 bytes) checked and installed in 14365 ms
+restarting into the new firmware
+== eink-dashboard 2612071621 (36a27ff+) new, not confirmed yet, boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071621, server has 2612071621 (36a27ff+) in 2028 ms
+rendered in 1641 ms
+panel refreshed in 29258 ms
+ota: firmware 2612071621 confirmed
+sleeping 416 s
+
+## absichtlich abstürzende Version: Rückfall und kein erneuter Versuch
+== eink-dashboard 2612071621 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071621, server has 2612071625 (36a27ff+) in 2099 ms
+ota: 2612071625 (438416 bytes) checked and installed in 8020 ms
+restarting into the new firmware
+== eink-dashboard 2612071625 (36a27ff+) new, not confirmed yet, boot 1, wake causes 0x1, PSRAM 8188 KB free
+CRASH TEST: abort before confirming
+abort() was called at PC 0x42002ff0 on core 1
+Rebooting...
+== eink-dashboard 2612071621 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071621, server has 2612071625 (36a27ff+) in 1994 ms
+ota: 2612071625 was rolled back, skipping it until a newer release
+ota: 2612071625 waits: rolled back earlier, waiting for a newer release
+rendered in 1640 ms
+panel refreshed in 29259 ms
+sleeping 188 s
+
+## ein Bit im Chiffretext verändert
+== eink-dashboard 2612071621 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071621, server has 2612071630 (36a27ff+) in 2071 ms
+ota: GCM tag
+ota: update to 2612071630 failed (try 1 of 3)
+rendered in 1641 ms
+panel refreshed in 29258 ms
+sleeping 1684 s
+
+## ein Zeichen im signierten Manifest verändert
+== eink-dashboard 2612071621 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: manifest signature invalid
+ota: no valid manifest (1954 ms)
+rendered in 1643 ms
+panel refreshed in 29258 ms
+sleeping 1548 s
+
+## saubere Version installiert und bestätigt
+== eink-dashboard 2612071621 (36a27ff+), boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071621, server has 2612071630 (36a27ff+) in 1957 ms
+ota: 2612071630 (1474720 bytes) checked and installed in 18262 ms
+restarting into the new firmware
+== eink-dashboard 2612071630 (36a27ff+) new, not confirmed yet, boot 1, wake causes 0x1, PSRAM 8188 KB free
+ota: running 2612071630, server has 2612071630 (36a27ff+) in 2008 ms
+rendered in 1644 ms
+panel refreshed in 29258 ms
+ota: firmware 2612071630 confirmed
+sleeping 1366 s

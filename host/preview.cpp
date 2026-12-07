@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include "../firmware/eink_dashboard/src/core/air.h"
+#include "../firmware/eink_dashboard/src/core/apod.h"
 #include "../firmware/eink_dashboard/src/core/canvas.h"
 #include "../firmware/eink_dashboard/src/core/dither.h"
 #include "../firmware/eink_dashboard/src/core/fuel.h"
@@ -157,8 +158,15 @@ int main(int argc, char** argv) {
     m.newsOk = true;
     m.news = pool[pick];
   }
-  if (readFile(dir + "/photo.jpg", jpg))
-    image::decodeJpeg((const uint8_t*)jpg.data(), jpg.size(), m.photo);
+  // APOD=1: the news tile shows NASA's picture of the day (apod.xml + apod.jpg) instead of SRF
+  m.apodMode = getenv("APOD") != nullptr;
+  if (m.apodMode) {
+    std::string xml;
+    m.apodOk = readFile(dir + "/apod.xml", xml) && apod::parse(xml.data(), xml.size(), m.apod);
+    if (m.apodOk && readFile(dir + "/apod.jpg", jpg)) image::decode((const uint8_t*)jpg.data(), jpg.size(), m.photo);
+  } else if (readFile(dir + "/photo.jpg", jpg)) {
+    image::decode((const uint8_t*)jpg.data(), jpg.size(), m.photo);
+  }
   m.indoorTemp = 21.6f;  // the device fills these from its sensors
   m.indoorHum = 46;
   m.batteryPct = 87;

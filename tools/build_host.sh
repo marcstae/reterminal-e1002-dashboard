@@ -9,7 +9,7 @@ JSON_INC="${ARDUINOJSON_SRC:-$HOME/Documents/Arduino/libraries/ArduinoJson/src}"
 mkdir -p "$OUT"
 [ -f "$JSON_INC/ArduinoJson.h" ] || { echo "ArduinoJson fehlt: arduino-cli lib install ArduinoJson"; exit 1; }
 
-SRC=(canvas text fonts timeutil ics weather news fuel air image dither layout)
+SRC=(canvas text fonts timeutil ics weather news apod fuel air image dither layout)
 OBJS=()
 for s in "${SRC[@]}"; do
   f="$FW/src/core/$s.cpp"; [ -f "$f" ] || f="$FW/src/core/$s.c"

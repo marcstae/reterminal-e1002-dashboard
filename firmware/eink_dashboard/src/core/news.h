@@ -10,6 +10,9 @@
 namespace news {
 
 std::vector<NewsItem> parseRss(const char* xml, size_t len);
+// helpers shared with the APOD reader: content of <name>...</name> (CDATA unwrapped), RFC 822 date -> UTC
+std::string tag(const std::string& item, const char* name);
+time_t rfc822(const std::string& s);
 // JPEG of the teaser image; SRF serves 320ws/480ws/640ws variants (16:9).
 std::string imageUrl(const std::string& id, int width = 480);
 

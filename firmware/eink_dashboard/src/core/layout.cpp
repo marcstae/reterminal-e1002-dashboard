@@ -792,6 +792,75 @@ void drawNewsTile(Canvas& c, const Model& m) {
   }
 }
 
+// NASA's picture of the day instead of the SRF story (left button): the whole picture on black, as
+// large as the tile allows, then date and credit, title and as much of the explanation as fits
+void drawApodTile(Canvas& c, const Model& m) {
+  static_assert(APOD_W == NEWS_W, "the picture spans the tile");
+  tile(c, NEWS_X, M, NEWS_W, NEWS_H, C_WHITE);
+  const int X = NEWS_X + 12, TW = NEWS_W - 24, BOTTOM = M + NEWS_H - 8;
+  const int bw = text::width(F_TINY_B, "NASA APOD") + 10;
+  auto badge = [&](int bx, int by) {
+    c.fillRoundRect(bx, by, bw, 16, 4, C_BLUE);
+    text::draw(c, F_TINY_B, bx + 5, by + 12, "NASA APOD", C_WHITE);
+  };
+  const std::string credit = m.apodOk && !m.apod.credit.empty() ? "Bild: " + m.apod.credit : "";
+  bool creditShown = false;
+  int y = M + 8;
+  if (m.apodOk && m.photo.rgb && m.photo.w > 0 && m.photo.h > 0) {
+    c.fillRect(NEWS_X, M, NEWS_W, APOD_H, C_BLACK);  // space around the picture
+    int w = APOD_W, h = APOD_H;
+    if ((float)m.photo.w / m.photo.h > (float)w / h) h = std::max(1, (int)lroundf((float)w * m.photo.h / m.photo.w));
+    else w = std::max(1, (int)lroundf((float)h * m.photo.w / m.photo.h));
+    dither::photo(c, NEWS_X + (APOD_W - w) / 2, M + (APOD_H - h) / 2, w, h, m.photo.rgb, m.photo.w, m.photo.h);
+    roundTopCorners(c, NEWS_X, M, NEWS_W, R_TILE, C_BLACK);
+    badge(NEWS_X + 8, M + APOD_H - 24);
+    if (!credit.empty()) {  // the credit on the picture, right of the badge
+      std::string t = text::ellipsize(F_TINY, credit, APOD_W - bw - 36);
+      int cw = text::width(F_TINY, t) + 10, cx = NEWS_X + NEWS_W - 8 - cw;
+      c.fillRoundRect(cx, M + APOD_H - 24, cw, 16, 4, C_BLACK);
+      text::draw(c, F_TINY, cx + 5, M + APOD_H - 12, t, C_WHITE);
+      creditShown = true;
+    }
+    y = M + APOD_H + 8;
+  } else {
+    badge(X, y);
+    y += 22;
+  }
+  if (!m.apodOk) {
+    text::draw(c, F_TEXT, X, y + 20, "NASA-Bild nicht erreichbar", C_RED);
+    return;
+  }
+  const Apod& a = m.apod;
+  std::string kicker;
+  if (a.published) {
+    struct tm lt;
+    localtime_r(&a.published, &lt);
+    kicker = std::to_string(lt.tm_mday) + ". " + tu::MONTH[lt.tm_mon] + " " + std::to_string(lt.tm_year + 1900);
+  }
+  if (!kicker.empty()) {
+    text::draw(c, F_SMALL_B, X, y + 12, text::ellipsize(F_SMALL_B, upper(kicker), TW), C_BLUE);
+    y += 18;
+  }
+  if (!creditShown && !credit.empty()) {  // no picture to put it on: a line of its own
+    text::draw(c, F_TINY, X, y + 10, text::ellipsize(F_TINY, credit, TW), C_BLACK);
+    y += 14;
+  }
+  // the title as large as it fits in two lines, else smaller in up to three
+  const uint8_t* tf = text::wrap(F_HEAD, a.title, TW, 99).size() <= 2 ? F_HEAD : F_TEXT_B;
+  const int lhT = tf == F_HEAD ? 23 : 19;
+  for (auto& l : text::wrap(tf, a.title, TW, tf == F_HEAD ? 2 : 3)) {
+    y += lhT;
+    text::draw(c, tf, X, y + text::descent(tf) - 1, l, C_BLACK);
+  }
+  y += 4;
+  int maxLines = (BOTTOM - y) / 16;
+  if (maxLines <= 0) return;
+  for (auto& l : text::wrap(F_BODY, a.explanation, TW, maxLines)) {
+    y += 16;
+    text::draw(c, F_BODY, X, y + text::descent(F_BODY) - 1, l, C_BLACK);
+  }
+}
+
 // fuel: green when the trip to the station pays off against the Swiss average, red when not
 void drawFuelTile(Canvas& c, const Model& m) {
   const int y0 = M + NEWS_H + G, h = ROW3_Y + ROW3_H - y0, X = NEWS_X + 12;
@@ -1030,7 +1099,8 @@ void render(Canvas& c, const Model& m) {
   drawChartTile(c, m);
   int fx = drawForecastTile(c, m);
   drawAgendaTile(c, m, fx - G);
-  drawNewsTile(c, m);
+  if (m.apodMode) drawApodTile(c, m);
+  else drawNewsTile(c, m);
   drawFuelTile(c, m);
   drawStatusLine(c, m);
   if (m.airOverlay && m.air.kind != AirAdvice::NONE) drawAirOverlay(c, m);

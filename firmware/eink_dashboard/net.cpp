@@ -37,6 +37,29 @@ class BufStream : public Stream {  // sink for HTTPClient::writeToStream (handle
   size_t max_;
 };
 
+class UntilStream : public Stream {  // like BufStream, but stops the download after `marker`
+ public:
+  UntilStream(Buf& b, const char* marker, size_t max) : b_(b), marker_(marker), max_(max) {}
+  bool found() const { return found_; }
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t* p, size_t n) override {
+    if (found_ || b_.len + n > max_) return 0;
+    size_t from = b_.len > strlen(marker_) ? b_.len - strlen(marker_) : 0;  // a marker split across chunks
+    if (!b_.append(p, n)) return 0;
+    found_ = strstr((const char*)b_.data + from, marker_) != nullptr;
+    return found_ ? 0 : n;  // 0 makes HTTPClient stop reading: the rest is not needed
+  }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  void flush() override {}
+ private:
+  Buf& b_;
+  const char* marker_;
+  size_t max_;
+  bool found_ = false;
+};
+
 static uint32_t g_deadline = 0;
 void netDeadline(uint32_t msSinceBoot) { g_deadline = msSinceBoot; }
 
@@ -79,6 +102,7 @@ bool httpGet(const String& url, Buf& out, size_t maxBytes, const HttpHeader* hea
     if (ok && out.len > 0 && !gzip) return true;
     if (code == HTTP_CODE_OK || code < 0) LOG("  body error %d (%u bytes%s)\n", code, (unsigned)out.len, gzip ? ", gzip" : "");
     else LOG("  HTTP %d\n", code);
+    if (code >= 400 && code < 500) break;  // the same answer again on a second try: save the time
     delay(500);
   }
   out.clear();
@@ -92,14 +116,33 @@ bool httpStream(const String& url, Stream& sink, const HttpHeader* headers, size
   return false;
 }
 
+bool httpGetUntil(const String& url, Buf& out, const char* marker, size_t maxBytes) {
+  for (int attempt = 0; attempt < 2; attempt++) {
+    out.clear();
+    if (g_deadline && millis() >= g_deadline) {
+      LOG("  no time left for downloads\n");
+      return false;
+    }
+    UntilStream sink(out, marker, maxBytes);
+    int code;
+    request(url, sink, nullptr, 0, code);
+    if (sink.found()) return true;
+    LOG("  HTTP %d, %u bytes without %s\n", code, (unsigned)out.len, marker);
+    if (code >= 400 && code < 500) break;
+    delay(500);
+  }
+  out.clear();
+  return false;
+}
+
 // cache last good downloads on LittleFS, so a failed fetch still shows recent data
-static void cacheStore(const char* name, const Buf& b) {
+void cacheStore(const char* name, const Buf& b) {
   File f = LittleFS.open(String("/") + name, "w");
   if (!f) return;
   f.write(b.data, b.len);
   f.close();
 }
-static bool cacheLoad(const char* name, Buf& b) {
+bool cacheLoad(const char* name, Buf& b) {
   File f = LittleFS.open(String("/") + name, "r");
   if (!f) return false;
   b.clear();

@@ -181,6 +181,59 @@ def dithering():
     out.save(os.path.join(IMG, "dithering_zoom.png"), optimize=True)
 
 
+# ------------------------------------------------------------------ left button: SRF story or NASA's picture of the day
+def demo_galaxy():
+    """made-up spiral galaxy for the APOD demo (real APOD pictures are mostly copyrighted)"""
+    rng = np.random.default_rng(7)
+    W, H = 960, 640
+    y, x = np.mgrid[0:H, 0:W].astype(float)
+    cx, cy = W * 0.52, H * 0.5
+    dx, dy = (x - cx), (y - cy) * 1.7
+    r = np.hypot(dx, dy) + 1e-6
+    th = np.arctan2(dy, dx)
+    img = np.exp(-(r / 38) ** 2)[..., None] * [1.0, 0.85, 0.55] * 1.6
+    disk = np.exp(-r / 170)
+    img = img + gaussian_filter(((np.cos(2 * (th - np.log(r / 30) / 0.32)) + 1) / 2) ** 3 * disk, 3)[..., None] * [0.45, 0.6, 1.0] * 1.4
+    dust = (np.cos(2 * (th - np.log(r / 30) / 0.32) + 0.9) + 1) / 2
+    img *= 1 - 0.55 * (gaussian_filter(dust ** 6 * disk, 2) / disk.max())[..., None] * (r < 260)[..., None]
+    for _ in range(60):
+        a, rr = rng.uniform(0, 2 * np.pi), rng.uniform(70, 230)
+        px, py = cx + rr * np.cos(a), cy + rr * np.sin(a) / 1.7
+        img += np.exp(-((x - px) ** 2 + (y - py) ** 2) / 8)[..., None] * [1.0, 0.35, 0.6] * rng.uniform(0.4, 1.0)
+    stars = np.zeros((H, W))
+    stars.flat[rng.integers(0, H * W, 900)] = rng.uniform(0.3, 1.0, 900) ** 3 * 6
+    img += gaussian_filter(stars, 0.8)[..., None] * [0.95, 0.95, 1.0]
+    img += gaussian_filter(rng.normal(0, 1, (H, W)), 30)[..., None] * [0.03, 0.0, 0.02]
+    img = np.clip(img, 0, None)
+    img = img / (1 + img)
+    Image.fromarray(np.clip(img ** 0.8 * 255, 0, 255).astype(np.uint8)).save(
+        os.path.join(ROOT, "host", "demo", "apod.jpg"), quality=88)
+
+
+def news_or_apod():
+    now = open(os.path.join(ROOT, "host", "demo", "now.txt")).read().strip()
+    tiles = []
+    for label, extra in [("SRF-Meldung", {}), ("linke Taste: NASA-Bild des Tages", {"APOD": "1"})]:
+        out = os.path.join(BUILD, "tile_apod" if extra else "tile_srf")
+        subprocess.run([os.path.join(BUILD, "preview"), "render", os.path.join(ROOT, "host", "demo"), out, "0", now],
+                       check=True, stdout=subprocess.DEVNULL, env=dict(STD, **extra))
+        tiles.append((label, Image.open(out + "_look.png").convert("RGB").crop((512, 0, 800, 380))))
+    k, gap, top = 2, 40, 44
+    tw, th = 288 * k, 380 * k
+    im = Image.new("RGB", (2 * tw + gap, th + top), SURFACE)
+    d = ImageDraw.Draw(im)
+    for i, (label, t) in enumerate(tiles):
+        x = i * (tw + gap)
+        d.text((x, 8), label, font=font(24, True), fill=INK)
+        im.paste(up(t, k), (x, top))
+    mx, my = tw + gap // 2, top + th // 2  # a drawn double arrow (the fonts have no ⇄)
+    for sy, sx in [(-7, 1), (7, -1)]:
+        d.line((mx - 13, my + sy, mx + 13, my + sy), fill=MUTED, width=3)
+        tip = mx + 13 * sx
+        d.polygon([(tip + 4 * sx, my + sy), (tip - 5 * sx, my + sy - 6), (tip - 5 * sx, my + sy + 6)], fill=MUTED)
+    im.save(os.path.join(IMG, "apod.png"), optimize=True)
+
+
 # ------------------------------------------------------------------ the two dithering methods in the firmware
 def dithering_methods():
     """the demo news photo and plain colour patches, dithered by the firmware code (host preview)
@@ -416,7 +469,10 @@ def tests():
 
 if __name__ == "__main__":
     os.makedirs(IMG, exist_ok=True)
+    if not os.path.exists(os.path.join(ROOT, "host", "demo", "apod.jpg")):
+        demo_galaxy()
     dashboard()
+    news_or_apod()
     dithering()
     dithering_methods()
     chart_dithering()
