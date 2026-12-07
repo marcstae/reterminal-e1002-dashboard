@@ -7,3 +7,4 @@ matplotlib
 icalendar
 recurring-ical-events
 pyserial
+cryptography

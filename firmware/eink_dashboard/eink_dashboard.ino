@@ -1,6 +1,6 @@
 // reTerminal E1002 (ESP32-S3, 7.3" E Ink Spectra 6) — Kalender / Wetter / SRF-News
 //
-// Cycle: wake -> Wi-Fi -> NTP -> download (HTTPS, certificate-checked) -> render ->
+// Cycle: wake -> Wi-Fi -> NTP -> update check (ota.cpp) -> download (HTTPS, certificate-checked) -> render ->
 // full refresh -> deep sleep until the next :00/:30 (night pause 23-06, one refresh at 00:00).
 // Every refresh shows a new SRF story: the best-ranked top story not shown yet.
 // Buttons wake the device: right/middle = next story + refresh, left = previous story.
@@ -26,6 +26,7 @@
 #include "config.h"
 #include "secrets.h"
 #include "net.h"
+#include "ota.h"
 #include "src/core/air.h"
 #include "src/core/canvas.h"
 #include "src/core/fuel.h"
@@ -75,6 +76,30 @@ RTC_DATA_ATTR uint8_t g_rhV[RH_HISTORY];
 RTC_DATA_ATTR int g_rhN = 0;
 RTC_DATA_ATTR float g_fuelAvg = NAN;  // Swiss average, date of TCS's row, when it was fetched
 RTC_DATA_ATTR time_t g_fuelAvgDate = 0, g_fuelAvgAt = 0;
+// which firmware wrote the values above: after an update that was rolled back, the old firmware wakes
+// from deep sleep with RTC memory laid out by the new one (a reset loads the initial values instead)
+static const uint32_t RTC_LAYOUT = 0x5A17C0DEu ^ (uint32_t)FW_VERSION;
+RTC_DATA_ATTR uint32_t g_rtcLayout = 0;
+
+static void resetRtcState() {
+  g_histN = g_back = g_failures = 0;
+  g_channel = 0;
+  g_boots = 0;
+  g_fuel = g_fuelAvg = NAN;
+  g_fuelAt = g_fuelAvgDate = g_fuelAvgAt = 0;
+  g_quietS = 0;
+  g_emptyShown = false;
+  g_airKind = AirAdvice::NONE;
+  g_airOnScreen = false;
+  g_airShows = 0;
+  g_airPauseUntil = 0;
+  g_rhN = 0;
+  otaResetState();
+  g_rtcLayout = RTC_LAYOUT;
+}
+
+// a new firmware is confirmed by hand (otaConfirm) once it works, not already at start (core default)
+bool verifyRollbackLater() { return true; }
 
 SPIClass hspi(HSPI);
 GxEPD2_730c_GDEP073E01 epd(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);
@@ -290,6 +315,7 @@ void setup() {
   gpio_hold_dis((gpio_num_t)LED_PIN);
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, HIGH);  // off; lit only as feedback after a button press
+  if (g_rtcLayout != RTC_LAYOUT) resetRtcState();
   g_boots++;
 
   esp_timer_handle_t wd;
@@ -311,7 +337,8 @@ void setup() {
     pause = longPress(key);
     if (!pause && key == KEY_RIGHT && g_airOnScreen) { dismiss = true; move = NEWS_STAY; }
   }
-  LOG("\n== eink-dashboard boot %u, wake causes 0x%x, PSRAM %u KB free\n", (unsigned)g_boots, (unsigned)cause,
+  LOG("\n== eink-dashboard %lu (%s)%s, boot %u, wake causes 0x%x, PSRAM %u KB free\n", (unsigned long)FW_VERSION,
+      FW_GIT, otaPendingVerify() ? " new, not confirmed yet" : "", (unsigned)g_boots, (unsigned)cause,
       (unsigned)(ESP.getFreePsram() / 1024));
 
   setenv("TZ", TZ_INFO, 1);
@@ -383,6 +410,18 @@ void setup() {
     sleepFor(RETRY_MINUTES * 60);
   }
   if (!online) m.status = "offline";
+
+  // ---- update: a newer release is installed and started right away (it then draws the dashboard)
+  OtaResult ota = online ? otaCheckAndInstall(m.batteryPct) : OTA_ERROR;
+  if (ota == OTA_INSTALLED) {
+    LOG("restarting into the new firmware\n");
+    Serial.flush();
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    free(px);
+    ESP.restart();
+  }
+
   m.now = time(nullptr);
   const uint32_t nowMs = millis();
 
@@ -516,6 +555,10 @@ void setup() {
   showOnPanel(px);
   g_airOnScreen = m.airOverlay;
   free(px);
+  // a new firmware stays only once it has been online, reached the update server (so it can still be
+  // replaced) and drawn the dashboard; otherwise the next wake-up starts the previous one again
+  if (ota == OTA_OFF || ota == OTA_CURRENT || ota == OTA_HELD) otaConfirm();
+  else if (otaPendingVerify()) LOG("ota: new firmware not confirmed (update server not reached)\n");
 
   esp_timer_stop(wd);
   time_t now = time(nullptr);

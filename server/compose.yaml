@@ -1,0 +1,51 @@
+# Update-Server für das reTerminal-E1002-Dashboard (Firmware-Updates über das Netz, README «Updates über das Netz»).
+# Liefert nur verschlüsselte und signierte Dateien aus (tools/release.sh). Erreichbar nur über den bestehenden
+# Cloudflare Tunnel (Container «cloudflare», Ziel http://172.17.0.1:8187) mit Cloudflare Access (Service Token).
+# Liegt auf dev unter ~/docker-compose/reterminal-ota, Dateien unter ~/docker-data/reterminal-ota/releases.
+# Kein fixiertes Image: Updates mit `docker compose pull && docker compose up -d`.
+name: reterminal-ota
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: reterminal-ota
+    restart: unless-stopped
+    # ohne die Startskripte des Images (sie wollen Dateien unter /etc/nginx ändern)
+    entrypoint: ["nginx"]
+    command: ["-g", "daemon off;"]
+    network_mode: bridge
+    ports:
+      # nur auf der Docker-Bridge: für cloudflared erreichbar, nicht aus dem LAN
+      - "172.17.0.1:8187:8080"
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 64m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=8m,uid=1000,gid=1000,mode=0700
+    volumes:
+      - type: bind
+        source: ../../docker-data/reterminal-ota/releases
+        target: /srv/releases
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-file: '3'
+        max-size: 10m

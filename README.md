@@ -114,10 +114,14 @@ arduino-cli lib install GxEPD2 ArduinoJson "Sensirion I2C SHT4x"
 # 2. Zugangsdaten eintragen (die Datei ist in .gitignore)
 cp firmware/eink_dashboard/secrets.example.h firmware/eink_dashboard/secrets.h
 #    WLAN-Name, WLAN-Passwort und die «Privatadresse im iCal-Format» des Google-Kalenders
+#    (optional: Update-Server und Token, siehe «Updates über das Netz»)
 
 # 3. Gerät per USB-C anschliessen, einschalten, flashen
-tools/flash.sh
+tools/flash.sh            # der erste Build legt auch die Update-Schlüssel an (~/.config/reterminal-ota)
 tools/monitor.sh          # Log ansehen (Ctrl+C beendet)
+
+# später: neue Firmware ohne Kabel verteilen
+tools/release.sh
 ```
 
 Ort, News-Feed, Benzinpreis-Quelle, Intervall und Nachtpause stehen in [`config.h`](firmware/eink_dashboard/config.h).
@@ -147,6 +151,8 @@ Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223`
   gezeichnet. Ohne WLAN wird spätestens nach 20 Stunden neu gezeichnet. Sinkt der Akku auf 5 %, ersetzt ein fast
   leerer Bildschirm «Akku leer» das Dashboard, bevor das Gerät ausgeht; danach prüft es nur alle 2 Stunden den Akku,
   ohne das Display aufzufrischen, und startet nach dem Laden von selbst. Dazu kommt die Pause per langem Tastendruck.
+- **Updates:** Nach WLAN und Uhrzeit prüft das Gerät, ob es neue Firmware gibt (siehe
+  [Updates über das Netz](#updates-über-das-netz)).
 - **Robust:** HTTPS mit Zertifikatsprüfung. Die letzten erfolgreichen Downloads liegen im Flash-Cache; nur eine
   vollständige, lesbare Antwort ersetzt die alte Kopie. Schlägt ein Download fehl, steht «Daten alt» in der
   Statuszeile, ohne WLAN «offline». Hängt ein Server, bricht der Verbindungsaufbau nach 15 s ab, und nach 100 s
@@ -158,6 +164,54 @@ Nur Inland-Meldungen: `NEWS_RSS_URL2` leer lassen. Weiterer SRF-Feed: `19032223`
   alle 30 Minuten, dazu Mitternacht), dazu die Benzinabrufe mit zusammen rund 16 s pro Tag: gut 38 mAh pro Tag. Mit
   den bisher angenommenen rund 1500 mAh nutzbarer Kapazität reicht das für 39 Tage. Stromverbrauch und
   Akkukapazität sind nicht nachgemessen.
+
+## Updates über das Netz
+
+Neue Firmware kommt ohne USB-Kabel aufs Gerät: `tools/release.sh` baut sie, verschlüsselt und signiert sie auf
+dem Mac und legt sie per `ssh dev` auf einen kleinen Update-Server (nginx im Docker-Container, erreichbar über
+einen Cloudflare Tunnel). Das Gerät schaut bei jedem Aufwachen nach, ob es eine neuere Version gibt, installiert
+sie und startet sie sofort.
+
+**Sicherheitsmodell.** Die Firmware enthält WLAN-Passwort und Kalender-Link. Cloudflare beendet TLS an seinem Rand
+und könnte den Inhalt einer Verbindung sehen. Deshalb ist nicht nur die Verbindung, sondern **die Datei selbst** Ende
+zu Ende geschützt, ähnlich wie bei SSH:
+
+| Schicht | Wie | Schützt vor |
+|---|---|---|
+| Vertraulichkeit | AES-256-GCM, neuer Zufalls-Nonce pro Release. Der Schlüssel liegt auf dem Mac und im Gerät, nie auf dem Server | Mitlesen durch Cloudflare, den Server oder jemanden, der ihn übernimmt |
+| Echtheit | ECDSA-P-256-Signatur über das Manifest (Version, Grösse, SHA-256, Nonce). Der private Schlüssel verlässt den Mac nie | untergeschobener Firmware, auch von jemandem, der den AES-Schlüssel aus einem Gerät ausliest |
+| Integrität | Das Gerät entschlüsselt beim Herunterladen, prüft GCM-Tag, SHA-256 und das ESP-Image. Erst dann wird die neue Firmware aktiv | kaputten oder manipulierten Downloads |
+| Kein Downgrade | nur höhere Versionsnummern, nur das passende Board | Zurückspielen alter Versionen mit bekannten Fehlern |
+| Zugang | Cloudflare Access mit Service Token; nginx liefert ohne Access-Kennung nichts aus | Abrufen durch Fremde |
+| Server | nur Chiffretext, schreibgeschützter Container ohne Rechte, Port nur auf der Docker-Bridge | Ausbreitung bei einer Lücke |
+| Notbremse | Die neue Firmware gilt erst, wenn sie online war, den Update-Server erreicht und das Dashboard gezeichnet hat, sonst startet das Gerät beim nächsten Aufwachen wieder die alte | einem Update, das das Gerät lahmlegt oder keine weiteren Updates mehr holen kann |
+
+Kein Update unter 30 % Akku. Ein fehlgeschlagenes Update stört das Dashboard nie; nach drei Fehlversuchen
+wartet das Gerät auf die nächste Version. Wer das Gerät in der Hand hat, kann den Flash weiterhin auslesen, wie bisher.
+Dagegen hilft nur Flash Encryption per eFuse, die unumkehrbar ist und bewusst nicht aktiviert wurde.
+
+**Einmal einrichten**
+
+1. **Server auf `dev`:** `server/compose.yaml` und `server/nginx.conf` nach `~/docker-compose/reterminal-ota/`,
+   die Releases liegen in `~/docker-data/reterminal-ota/releases/`. Dann `docker compose up -d`. Ein Update des
+   Images geht mit `docker compose pull && docker compose up -d`.
+2. **Cloudflare Zero Trust:**
+   - Im bestehenden Tunnel einen Public Hostname anlegen, z. B. `updates.<domain>`, mit dem Dienst `http://172.17.0.1:8187`.
+   - Unter *Access › Service Auth* ein Service Token erstellen.
+   - Unter *Access › Applications* eine Self-hosted-Applikation für diesen Hostname anlegen, mit einer Policy
+     *Action: Service Auth* und *Include: Service Token*.
+   - Optional eine WAF-Rate-Limit-Regel.
+   - WAF-Regeln, die Skripte herausfordern (z. B. User-Agents mit `curl` oder `httpclient`), dürfen den User-Agent
+     des Geräts (`eink-dashboard/…`) nicht treffen, sonst bleibt es an der Challenge hängen.
+3. **`secrets.h`:** `OTA_URL`, `CF_ACCESS_CLIENT_ID` und `CF_ACCESS_CLIENT_SECRET` eintragen (siehe `secrets.example.h`).
+4. **Einmal per USB flashen:** `tools/flash.sh`. Der erste Build legt die Schlüssel in `~/.config/reterminal-ota/`
+   an. Diesen Ordner sicher sichern: Ohne ihn gehen Updates nur noch per USB.
+
+**Im Alltag:** `tools/release.sh`. Das Gerät installiert die neue Version beim nächsten Aufwachen, das Log
+(`tools/monitor.sh`) zeigt Zeilen mit `ota:`. Die Version ist die Bauzeit (`JJMMTTHHMM`); sie steht beim Start im Log.
+
+**Schlüssel wechseln:** `.venv/bin/python3 tools/ota_tool.py rotate`, danach `tools/flash.sh` per USB. Absichtlich nicht
+über das Netz: Wäre der alte Schlüssel verraten, würde das Update, das den neuen Schlüssel bringt, ihn gleich mitverraten.
 
 ## Farben und Dithering
 
@@ -258,12 +312,14 @@ die Meldung «Busy Timeout!» im Log ist harmlos.
 ```
 firmware/eink_dashboard/      Arduino-Sketch (das kommt aufs Gerät)
   config.h                    Ort, Feed, Intervalle, Nachtpause
-  secrets.example.h           Vorlage für secrets.h (WLAN, Kalender-Link)
+  secrets.example.h           Vorlage für secrets.h (WLAN, Kalender-Link, Update-Server)
+  ota.cpp, net.cpp            Updates über das Netz, Downloads
   src/core/                   portabler Kern: Layout, iCal-Parser, Wetter, News, Benzinpreis, Lüft-Coach, Dithering, Fonts
 host/preview.cpp              Mac-Vorschau und Testwerkzeug mit demselben Kern
 host/demo/                    Demo-Daten für Vorschau und README-Bilder
 tests/                        Kalender-Test, Grenzfall-Test des Kerns, Testkalender
-tools/                        flashen, Log, Vorschau, Kern-Test, Dithering-Messung, README-Bilder, Flash-Backup
+server/                       Update-Server (Docker Compose, nginx)
+tools/                        bauen, flashen, Release, Log, Vorschau, Kern-Test, Dithering-Messung, README-Bilder, Flash-Backup
 docs/img, docs/logs           Bilder und Messprotokolle
 ```
 </details>
@@ -287,4 +343,5 @@ u8g2-Fonts und Glyph-Decoder (BSD-2, olikraus) · stb_image (Public Domain / MIT
 ArduinoJson (MIT) · Sensirion SHT4x (BSD-3) · Paletten-Messwerte aus paperlesspaper `epdoptimize` (Apache-2.0)
 und den dort referenzierten Messungen · Wetterdaten von Open-Meteo (CC BY 4.0) · Benzinpreis von villoel.ch
 und Schweizer Durchschnitt vom TCS (Angaben ohne Gewähr) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
-(von Kodak zur freien Nutzung freigegeben).
+(von Kodak zur freien Nutzung freigegeben) · Update-Werkzeuge: Python-Paket cryptography (Apache-2.0 / BSD),
+Update-Server: nginx (BSD-2).
