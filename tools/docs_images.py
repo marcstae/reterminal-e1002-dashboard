@@ -22,6 +22,7 @@ BUILD = os.path.join(ROOT, "host", "build")
 KODAK = os.path.join(ROOT, ".cache", "kodak")
 
 INK, MUTED, SURFACE = (11, 11, 11), (82, 81, 78), (252, 252, 251)
+STD = dict(os.environ, DITHER="linear")  # README pictures show the default dithering, whatever config.h says
 
 
 def font(size, bold=False, mono=False):
@@ -47,7 +48,7 @@ def kodak(n):
 
 # ------------------------------------------------------------------ dashboard
 def dashboard():
-    subprocess.run([os.path.join(ROOT, "tools", "preview.sh"), "--demo"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([os.path.join(ROOT, "tools", "preview.sh"), "--demo"], check=True, stdout=subprocess.DEVNULL, env=STD)
     look = Image.open(os.path.join(BUILD, "preview_look.png")).convert("RGB")
     native = Image.open(os.path.join(BUILD, "preview_native.png")).convert("RGB")
     up(look, 2).save(os.path.join(IMG, "dashboard.png"), optimize=True)
@@ -90,7 +91,7 @@ def dashboard():
     out.save(os.path.join(IMG, "farben.png"), optimize=True)
 
     # the ventilation coach, big over the dashboard (winter, humid room in an old building)
-    env = dict(os.environ, INDOOR="21.5,61", OUTDOOR="3,85")
+    env = dict(STD, INDOOR="21.5,61", OUTDOOR="3,85")
     now = open(os.path.join(ROOT, "host", "demo", "now.txt")).read().strip()
     subprocess.run([os.path.join(BUILD, "preview"), "render", os.path.join(ROOT, "host", "demo"),
                     os.path.join(BUILD, "coach"), "0", now], check=True, stdout=subprocess.DEVNULL, env=env)
@@ -105,7 +106,7 @@ def dashboard():
     for i, (label, extra) in enumerate(variants):
         subprocess.run([os.path.join(BUILD, "preview"), "render", os.path.join(ROOT, "host", "demo"),
                         os.path.join(BUILD, f"coach{i}"), "0", now], check=True, stdout=subprocess.DEVNULL,
-                       env=dict(os.environ, **extra))
+                       env=dict(STD, **extra))
         im = Image.open(os.path.join(BUILD, f"coach{i}_look.png")).convert("RGB").resize((tw, th), Image.LANCZOS)
         sheet.paste(im, (i * (tw + gap), top))
         d.text((i * (tw + gap), 8), label, font=font(22, True), fill=INK)
@@ -178,6 +179,103 @@ def dithering():
         d.text((x, 8), label.split(" (")[0], font=font(22, i == 1), fill=INK)
         out.paste(up(im.crop(box), k), (x, 44))
     out.save(os.path.join(IMG, "dithering_zoom.png"), optimize=True)
+
+
+# ------------------------------------------------------------------ the two dithering methods in the firmware
+def dithering_methods():
+    """the demo news photo and plain colour patches, dithered by the firmware code (host preview)
+    with the measured default and with the epdoptimize port"""
+    now = open(os.path.join(ROOT, "host", "demo", "now.txt")).read().strip()
+    looks, natives = {}, {}
+    for m in ("linear", "epd"):
+        subprocess.run([os.path.join(BUILD, "preview"), "render", os.path.join(ROOT, "host", "demo"),
+                        os.path.join(BUILD, f"dm_{m}"), "0", now], check=True, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, DITHER=m))
+        looks[m] = Image.open(os.path.join(BUILD, f"dm_{m}_look.png")).convert("RGB")
+        natives[m] = np.asarray(Image.open(os.path.join(BUILD, f"dm_{m}_native.png")).convert("RGB"))
+    ys, xs = np.nonzero((natives["linear"] != natives["epd"]).any(-1))  # the photo is all that differs
+    box = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
+    swatches = [("Mittelgrau", "128,128,128"), ("Hautton", "224,172,140"), ("Himmel", "110,170,230"),
+                ("Laub", "80,120,50"), ("Cyan", "0,255,255")]
+    rows = [("Standard: lineares Licht, Sierra Lite", "linear"), ("epdoptimize «balanced» (paperlesspaper)", "epd")]
+    k, gap, top, lab = 2, 24, 44, 34
+    pw, ph = (box[2] - box[0]) * k, (box[3] - box[1]) * k
+    sw_img, cw = {}, (box[2] - box[0]) // len(swatches)
+    for _, m in rows:
+        out = os.path.join(BUILD, f"sw_{m}.png")
+        subprocess.run([os.path.join(BUILD, "preview"), "swatches", out, m] + [c for _, c in swatches], check=True)
+        raw = Image.open(out).convert("RGB")
+        strip = Image.new("RGB", (cw * len(swatches), raw.height), SURFACE)
+        for j in range(len(swatches)):
+            strip.paste(raw.crop((j * 120, 0, j * 120 + cw - 2, raw.height)), (j * cw, 0))
+        sw_img[m] = up(strip, k)
+    W = 2 * pw + gap
+    H = top + ph + gap + lab + sw_img["linear"].height + 30
+    im = Image.new("RGB", (W, H), SURFACE)
+    d = ImageDraw.Draw(im)
+    for i, (title, m) in enumerate(rows):
+        x = i * (pw + gap)
+        d.text((x, 8), title, font=font(24, True), fill=INK)
+        im.paste(up(looks[m].crop(box), k), (x, top))
+        sw = sw_img[m]
+        y = top + ph + gap
+        d.text((x, y), "Flächen: " + " · ".join(n for n, _ in swatches), font=font(19), fill=MUTED)
+        im.paste(sw, (x, y + lab))
+    im = im.crop((0, 0, W, top + ph + gap + lab + sw.height + 4))
+    im.save(os.path.join(IMG, "dithering_methoden.png"), optimize=True)
+
+
+# ------------------------------------------------------------------ updates over the network
+def chart_updates():
+    """how a release travels: plain text only on the Mac and on the device, ciphertext in between"""
+    W, H, k = 1640, 560, 1
+    im = Image.new("RGB", (W, H), SURFACE)
+    d = ImageDraw.Draw(im)
+    green, grey, accent = (229, 243, 233), (238, 238, 235), (0, 110, 60)
+    zones = [(20, 520, green, "Klartext und Schlüssel"), (540, 1100, grey, "unterwegs und auf dem Server: nur Chiffretext"),
+             (1120, 1620, green, "Klartext erst nach allen Prüfungen")]
+    for x0, x1, col, label in zones:
+        d.rounded_rectangle((x0, 20, x1, H - 20), 22, fill=col)
+        d.text((x0 + 24, 36), label, font=font(21, True), fill=accent if col == green else MUTED)
+
+    def box(x0, y0, x1, title, lines, step):
+        lh = 33
+        y1 = y0 + 62 + lh * len(lines)
+        d.rounded_rectangle((x0, y0, x1, y1), 16, fill=(255, 255, 255), outline=(205, 204, 196), width=2)
+        d.ellipse((x0 + 18, y0 + 16, x0 + 50, y0 + 48), fill=INK)
+        d.text((x0 + 34, y0 + 32), str(step), font=font(19, True), fill=(255, 255, 255), anchor="mm")
+        d.text((x0 + 62, y0 + 17), title, font=font(23, True), fill=INK)
+        for i, t in enumerate(lines):
+            d.text((x0 + 24, y0 + 62 + i * lh), t, font=font(20), fill=MUTED)
+        return y1
+
+    def arrow(x0, y0, x1, y1, label):
+        d.line((x0, y0, x1, y1), fill=INK, width=4)
+        import math
+        a = math.atan2(y1 - y0, x1 - x0)
+        tip = [(x1, y1), (x1 - 18 * math.cos(a - 0.45), y1 - 18 * math.sin(a - 0.45)),
+               (x1 - 18 * math.cos(a + 0.45), y1 - 18 * math.sin(a + 0.45))]
+        d.polygon(tip, fill=INK)
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        if x0 == x1:  # vertical: label to the right of the line
+            d.text((mx + 14, my), label, font=font(19, True), fill=INK, anchor="lm")
+        else:  # horizontal: label above the line
+            d.text((mx, my - 20), label, font=font(19, True), fill=INK, anchor="mm")
+
+    box(50, 90, 490, "Mac: tools/release.sh", ["Firmware bauen, Version = Bauzeit", "verschlüsseln: AES-256-GCM",
+                                                "Manifest signieren: ECDSA P-256", "privater Schlüssel bleibt hier"], 1)
+    b2 = box(590, 90, 1050, "dev: nginx im Container", ["schreibgeschützt, ohne Rechte", "nur manifest.bin + fw-*.enc",
+                                                     "kein offener Port"], 2)
+    b3 = b2 + 60
+    box(590, b3, 1050, "Cloudflare Tunnel + Access", ["lässt nur das Service Token durch", "sonst 401 am Rand"], 3)
+    box(1150, 236, 1590, "reTerminal beim Aufwachen", ["Signatur, Version, Akku prüfen", "in den freien App-Slot entschlüsseln",
+                                                     "GCM-Tag + SHA-256 prüfen", "starten, bestätigen oder zurück"], 4)
+    arrow(490, 175, 590, 175, "ssh")
+    arrow(820, b2, 820, b3, "holt")
+    arrow(1050, b3 + 63, 1150, b3 + 63, "HTTPS")
+    d.text((W / 2, H - 46), "Weder Cloudflare noch der Server sehen WLAN-Passwort oder Kalender-Link, und ohne den "
+           "Signaturschlüssel auf dem Mac nimmt das Gerät keine Firmware an.", font=font(19), fill=MUTED, anchor="mm")
+    im.save(os.path.join(IMG, "updates.png"), optimize=True)
 
 
 # ------------------------------------------------------------------ charts
@@ -320,7 +418,9 @@ if __name__ == "__main__":
     os.makedirs(IMG, exist_ok=True)
     dashboard()
     dithering()
+    dithering_methods()
     chart_dithering()
+    chart_updates()
     chart_cycle()
     tests()
     print("docs/img:", ", ".join(sorted(os.listdir(IMG))))

@@ -29,6 +29,7 @@
 #include "ota.h"
 #include "src/core/air.h"
 #include "src/core/canvas.h"
+#include "src/core/dither.h"
 #include "src/core/fuel.h"
 #include "src/core/ics.h"
 #include "src/core/image.h"
@@ -344,6 +345,7 @@ void setup() {
   setenv("TZ", TZ_INFO, 1);
   tzset();
   LittleFS.begin(true);
+  dither::method = (dither::Method)DITHER_METHOD;
 
   Model m;
   m.fuelLabel = FUEL_LABEL;
