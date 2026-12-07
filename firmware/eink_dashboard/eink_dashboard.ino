@@ -99,8 +99,9 @@ static void resetRtcState() {
   g_rtcLayout = RTC_LAYOUT;
 }
 
-// a new firmware is confirmed by hand (otaConfirm) once it works, not already at start (core default)
-bool verifyRollbackLater() { return true; }
+// a new firmware is confirmed by hand (otaConfirm) once it works, not already at start (core default).
+// extern "C": the core declares the weak default in a C file; a C++ definition would not replace it.
+extern "C" bool verifyRollbackLater() { return true; }
 
 SPIClass hspi(HSPI);
 GxEPD2_730c_GDEP073E01 epd(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);

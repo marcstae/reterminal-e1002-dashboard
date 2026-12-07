@@ -24,5 +24,15 @@ GIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
 PY="$("$ROOT/tools/ota_python.sh")"
 "$PY" "$ROOT/tools/ota_tool.py" header --version "$VERSION" --git "$GIT" --out "$FW/ota_build.h"
 arduino-cli compile -b "$FQBN" --output-dir "$ROOT/host/build/fw" "$FW"
+# the rollback depends on the sketch replacing the core's weak verifyRollbackLater(); a C++ definition
+# without extern "C" compiles fine but is never called, and every new firmware counts as good at once
+NM="$(ls ~/Library/Arduino15/packages/esp32/tools/esp-x32/*/bin/xtensa-esp32s3-elf-nm 2>/dev/null | tail -1)"
+if [ -z "$NM" ]; then
+  echo "Hinweis: xtensa-esp32s3-elf-nm nicht gefunden, Rückfall-Prüfung übersprungen."
+elif ! "$NM" "$ROOT/host/build/fw/eink_dashboard.ino.elf" | grep -q " T verifyRollbackLater$"; then
+  echo "Fehler: verifyRollbackLater() ersetzt die Vorgabe des Cores nicht (extern \"C\" fehlt?)."
+  echo "Ohne sie würde jede neue Firmware sofort bestätigt, und es gäbe keinen Rückfall."
+  exit 1
+fi
 echo "$VERSION" > "$ROOT/host/build/fw/version.txt"
 echo "Firmware $VERSION ($GIT) gebaut."

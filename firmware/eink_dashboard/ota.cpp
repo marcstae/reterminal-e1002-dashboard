@@ -1,6 +1,7 @@
 #include "ota.h"
 
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include <Update.h>
 #include <esp_ota_ops.h>
 #include <psa/crypto.h>
@@ -31,6 +32,34 @@ RTC_DATA_ATTR static uint8_t s_failCount = 0;
 
 void otaResetState() { s_failVersion = 0; s_failCount = 0; }
 
+// A release that was installed but is not the one running now never got confirmed (crash, watchdog,
+// no server): the bootloader went back to the previous firmware. It is remembered in NVS, which,
+// unlike RTC memory, survives the panic reset, so the old firmware does not install it again and again.
+static uint32_t nvsGet(const char* key) {
+  Preferences p;
+  if (!p.begin("ota", true)) return 0;
+  uint32_t v = p.getUInt(key, 0);
+  p.end();
+  return v;
+}
+static void nvsPut(const char* key, uint32_t v) {
+  Preferences p;
+  if (!p.begin("ota", false)) return;
+  if (p.getUInt(key, 0) != v) p.putUInt(key, v);
+  p.end();
+}
+static uint32_t rolledBackVersion() {
+  uint32_t tried = nvsGet("tried");
+  if (tried && tried != FW_VERSION && tried > FW_VERSION) {  // a newer USB flash also clears it
+    LOG("ota: %lu was rolled back, skipping it until a newer release\n", (unsigned long)tried);
+    nvsPut("bad", tried);
+    nvsPut("tried", 0);
+  } else if (tried && tried != FW_VERSION) {
+    nvsPut("tried", 0);
+  }
+  return nvsGet("bad");
+}
+
 bool otaPendingVerify() {
   esp_ota_img_states_t st;
   return esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
@@ -40,6 +69,7 @@ bool otaPendingVerify() {
 void otaConfirm() {
   if (!otaPendingVerify()) return;
   if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) LOG("ota: firmware %lu confirmed\n", (unsigned long)FW_VERSION);
+  nvsPut("tried", 0);
 }
 
 #ifndef OTA_AES_KEY_BYTES
@@ -214,6 +244,7 @@ OtaResult otaCheckAndInstall(int batteryPct) {
   LOG("ota: running %lu, server has %lu (%s) in %u ms\n", (unsigned long)FW_VERSION, (unsigned long)m.version,
       m.git.c_str(), (unsigned)(millis() - t0));
   if (m.version <= FW_VERSION) return OTA_CURRENT;
+  const uint32_t bad = rolledBackVersion();
 
   const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
   const char* hold = nullptr;
@@ -222,6 +253,7 @@ OtaResult otaCheckAndInstall(int batteryPct) {
   else if (batteryPct >= 0 && batteryPct < OTA_MIN_BATTERY_PCT) hold = "battery too low";
   else if (millis() > OTA_LATEST_START_MS) hold = "no time left in this wake-up";
   else if (m.version == s_failVersion && s_failCount >= OTA_MAX_TRIES) hold = "failed too often, waiting for a newer release";
+  else if (m.version == bad) hold = "rolled back earlier, waiting for a newer release";
   else if (otaPendingVerify()) hold = "running firmware not confirmed yet";
   if (hold) {
     LOG("ota: %lu waits: %s\n", (unsigned long)m.version, hold);
@@ -240,6 +272,7 @@ OtaResult otaCheckAndInstall(int batteryPct) {
     LOG("ota: update to %lu failed (try %d of %d)\n", (unsigned long)m.version, s_failCount, OTA_MAX_TRIES);
     return OTA_ERROR;
   }
+  nvsPut("tried", m.version);
   LOG("ota: %lu (%u bytes) checked and installed in %u ms\n", (unsigned long)m.version, (unsigned)m.size,
       (unsigned)(millis() - t0));
   return OTA_INSTALLED;

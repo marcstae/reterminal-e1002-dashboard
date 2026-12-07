@@ -79,6 +79,7 @@ bool httpGet(const String& url, Buf& out, size_t maxBytes, const HttpHeader* hea
     if (ok && out.len > 0 && !gzip) return true;
     if (code == HTTP_CODE_OK || code < 0) LOG("  body error %d (%u bytes%s)\n", code, (unsigned)out.len, gzip ? ", gzip" : "");
     else LOG("  HTTP %d\n", code);
+    if (code >= 400 && code < 500) break;  // the same answer again on a second try: save the time
     delay(500);
   }
   out.clear();

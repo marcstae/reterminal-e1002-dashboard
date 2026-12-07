@@ -185,8 +185,9 @@ Verbindung. Cloudflare beendet TLS nämlich an seinem Rand.
 | Server | schreibgeschützter Container ohne Rechte, Port nur auf der Docker-Bridge |
 | Rückfall | Die neue Version bleibt nur, wenn sie online war, den Server erreicht und das Dashboard gezeichnet hat |
 
-Unter 30 % Akku gibt es kein Update. Ein Fehlschlag stört das Dashboard nie; nach drei Versuchen wartet das Gerät
-auf die nächste Version. Flash Encryption per eFuse ist bewusst nicht aktiv, weil sie unumkehrbar ist.
+Die Prüfung kostet pro Aufwachen rund 2 s, ein Update rund 15 s. Unter 30 % Akku gibt es kein Update. Ein
+Fehlschlag stört das Dashboard nie. Nach drei Fehlversuchen oder einem Rückfall wartet das Gerät auf die nächste
+Version; den Rückfall merkt es sich im NVS, das auch einen Absturz-Neustart übersteht. Flash Encryption per eFuse ist bewusst nicht aktiv, weil sie unumkehrbar ist.
 
 <details>
 <summary><b>Einrichtung und Alltag</b></summary>
@@ -203,7 +204,9 @@ auf die nächste Version. Flash Encryption per eFuse ist bewusst nicht aktiv, we
 4. **Einmal per USB flashen:** `tools/flash.sh`. Der erste Build legt die Schlüssel in `~/.config/reterminal-ota/` an.
    Diesen Ordner gut sichern, ohne ihn gehen Updates nur noch per USB.
 
-**Im Alltag:** `tools/release.sh`. Die Version ist die Bauzeit (`JJMMTTHHMM`), das Log zeigt Zeilen mit `ota:`.
+**Im Alltag:** `tools/release.sh`. Die Version ist die Bauzeit (`JJMMTTHHMM`), mindestens aber die Version auf
+dem Server plus eins. Veröffentlicht wird nur committeter Code; für Tests gibt es `RELEASE_DIRTY=1`. Der Build bricht ab,
+wenn die Rückfall-Funktion den Arduino-Core nicht wirklich ersetzt. Das Log zeigt Zeilen mit `ota:`.
 
 **Schlüssel wechseln:** `.venv/bin/python3 tools/ota_tool.py rotate`, danach `tools/flash.sh` per USB. Über das
 Netz geht das bewusst nicht: Ein verratener alter Schlüssel würde den neuen gleich mitverraten.
@@ -258,7 +261,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
 | [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan: Parser, Rangliste, Lüft-Coach, Dithering und über 40 Bildschirmzustände | 146 Prüfungen, **0 Fehler** |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |
-| Updates | Manipulierter Chiffretext, fremde Signatur und abgeschnittenes Image werden abgewiesen; Server-Zugriff ohne Token gibt 401 | alle abgewiesen |
+| Updates am Gerät | Installieren und Bestätigen, absichtlicher Absturz (Rückfall, kein erneuter Versuch), ein Bit im Chiffretext, ein Zeichen im Manifest, Zugriff ohne Token | alles wie erwartet, [Log](docs/logs/geraet_updates.log) |
 | am Gerät | Kaltstart, Timer, schnelles Wiederverbinden, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
 
 <details>
