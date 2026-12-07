@@ -22,6 +22,9 @@
 // later and takes the next ones. A button press always counts as looking.
 #define NEWS_LOOK_TIMES {{630, 830}, {1130, 1300}, {1600, 2300}}
 #define NEWS_TOP 8
+// Left button: NASA's Astronomy Picture of the Day instead of the SRF story (and back).
+// The feed holds 30 days (about 400 KB); the device reads only the first item.
+#define APOD_FEED_URL "https://science.nasa.gov/feed/apod-basic/"
 
 // Fuel prices in the footer: "Benzin: Villoel 1.75, Ø Schweiz 1.83 Fr./l"
 // station: the number after FUEL_MATCH on its price page

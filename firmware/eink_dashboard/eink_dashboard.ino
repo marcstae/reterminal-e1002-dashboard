@@ -3,7 +3,7 @@
 // Cycle: wake -> Wi-Fi -> NTP -> update check (ota.cpp) -> download (HTTPS, certificate-checked) -> render ->
 // full refresh -> deep sleep until the next :00/:30 (night pause 23-06, one refresh at 00:00).
 // Every refresh shows a new SRF story: the best-ranked top story not shown yet.
-// Buttons wake the device: right/middle = next story + refresh, left = previous story.
+// Buttons wake the device: right/middle = next story + refresh, left = SRF story <-> NASA picture of the day.
 //
 // Board: "ESP32S3 Dev Module", Flash 32MB, PSRAM OPI, partitions "32M Flash (4.8MB APP/22MB LittleFS)",
 // USB CDC on boot disabled (logs go to the CH340 at 115200).
@@ -15,6 +15,7 @@
 #include <SPI.h>
 #include <SensirionI2cSht4x.h>
 #include <WiFi.h>
+#include <Preferences.h>
 #include <Wire.h>
 #include <driver/rtc_io.h>
 #include <GxEPD2_EPD.h>
@@ -28,6 +29,7 @@
 #include "net.h"
 #include "ota.h"
 #include "src/core/air.h"
+#include "src/core/apod.h"
 #include "src/core/canvas.h"
 #include "src/core/dither.h"
 #include "src/core/fuel.h"
@@ -49,7 +51,7 @@ static const int BAT_ADC = 1, BAT_EN = 21;
 
 // ---------------------------------------------------------------- state kept across deep sleep
 // stories shown so far (ids, oldest first) and how far the left button went back in them
-enum { NEWS_NEXT, NEWS_FORWARD, NEWS_BACK, NEWS_STAY };  // what the wake-up asks for (int: Arduino prototypes)
+enum { NEWS_NEXT, NEWS_FORWARD, NEWS_STAY };  // what the wake-up asks for (int: Arduino prototypes)
 #define NEWS_HISTORY 48  // about one day of refreshes
 RTC_DATA_ATTR uint32_t g_hist[NEWS_HISTORY];
 RTC_DATA_ATTR int g_histN = 0;
@@ -263,18 +265,16 @@ static bool longPress(int pin) {
 
 // ---------------------------------------------------------------- news
 
-// Timer: a new story. Left button: one step back through the stories already shown,
-// right/middle: forward again, and a new story once back at the newest.
+// Timer: a new story, chosen by the time of day. Right/middle button: the most important new story.
+// After the coach was hidden: the same story again.
 static void chooseStory(const std::vector<std::vector<NewsItem>>& feeds, const std::vector<NewsItem>& pool,
                         int move, Model& m) {
   bool fromHistory = false;
   if (move == NEWS_STAY && g_histN > 0) fromHistory = true;  // the coach was hidden: same story again
-  else if (move == NEWS_BACK && g_histN > 0) { if (g_back < g_histN - 1) g_back++; fromHistory = true; }
   else if (move == NEWS_FORWARD && g_back > 0) { g_back--; fromHistory = true; }
   else g_back = 0;
   if (fromHistory) {
-    // stories that left the feeds are skipped: back (and the hidden coach) go on into the past,
-    // forward towards the newest; at the oldest one still there, back stays on it
+    // stories that left the feeds are skipped: the hidden coach goes on into the past, forward towards the newest
     auto find = [&](int back) -> const NewsItem* {
       uint32_t id = g_hist[g_histN - 1 - back];
       for (auto& feed : feeds)
@@ -285,8 +285,6 @@ static void chooseStory(const std::vector<std::vector<NewsItem>>& feeds, const s
     const NewsItem* hit = nullptr;
     int dir = move == NEWS_FORWARD ? -1 : 1;
     for (int b = g_back; !hit && b >= 0 && b < g_histN; b += dir)
-      if ((hit = find(b))) g_back = b;
-    for (int b = g_back - 1; !hit && move == NEWS_BACK && b >= 0; b--)
       if ((hit = find(b))) g_back = b;
     if (hit) m.news = *hit;
     else g_back = 0;  // none of them is in the feeds any more: a new story
@@ -306,6 +304,64 @@ static void chooseStory(const std::vector<std::vector<NewsItem>>& feeds, const s
   m.newsOk = true;
   LOG("  news (%s, %s, %d shown, %d top stories): %s\n", fromHistory ? "back" : "new",
       look ? "look time" : "in between", g_histN, (int)pool.size(), m.news.title.c_str());
+}
+
+// ---------------------------------------------------------------- NASA picture of the day (left button)
+// The choice lives in NVS, so it survives power loss and firmware updates (RTC memory does not).
+static bool apodChosen() {
+  Preferences p;
+  if (!p.begin("ui", true)) return false;
+  bool v = p.getBool("apod", false);
+  p.end();
+  return v;
+}
+static void chooseApod(bool on) {
+  Preferences p;
+  if (!p.begin("ui", false)) return;
+  p.putBool("apod", on);
+  p.end();
+}
+
+// The feed (first item only, about 13 KB of 400 KB) only when the next day's picture is due.
+static void loadApod(Model& m, bool online) {
+  Buf b;
+  Apod a;
+  bool have = cacheLoad("apod.xml", b) && apod::parse((const char*)b.data, b.len, a);
+  if (online && (!have || apod::due(a, m.now))) {
+    uint32_t t0 = millis();
+    Apod fresh;
+    if (httpGetUntil(APOD_FEED_URL, b, "</item>", 256 * 1024) && apod::parse((const char*)b.data, b.len, fresh)) {
+      LOG("  apod: %u bytes in %u ms: %s\n", (unsigned)b.len, (unsigned)(millis() - t0), fresh.title.c_str());
+      cacheStore("apod.xml", b);
+      a = fresh;
+      have = true;
+    } else {
+      LOG("  apod: feed failed\n");
+      if (have) m.status = "Daten alt";
+    }
+  }
+  m.apodOk = have;
+  m.apod = a;
+}
+
+// The picture at twice the tile's size (NASA's server scales it); downloaded once, then from the cache.
+static void loadApodPicture(Model& m, bool online) {
+  const std::string url = apod::imageUrl(m.apod, 2 * layout::APOD_W, 2 * layout::APOD_H);
+  if (url.empty()) return;  // a video day: text only
+  Buf u, img;
+  bool cached = cacheLoad("apod.url", u) && url == (const char*)u.data && cacheLoad("apod.img", img);
+  if (!cached && online) {
+    uint32_t t0 = millis();
+    if (httpGet(url.c_str(), img, 1536 * 1024)) {
+      LOG("  apod picture: %u bytes in %u ms\n", (unsigned)img.len, (unsigned)(millis() - t0));
+      Buf nu;
+      nu.append((const uint8_t*)url.c_str(), url.size());
+      cacheStore("apod.img", img);
+      cacheStore("apod.url", nu);
+    }
+  }
+  if (img.len && !image::decode(img.data, img.len, m.photo)) LOG("  apod picture: not decodable\n");
+  img.clear();
 }
 
 // slowly changing values are fetched again only after `hours` (kept in RTC memory across deep sleep)
@@ -334,10 +390,11 @@ void setup() {
   if (cause & BIT(ESP_SLEEP_WAKEUP_EXT1)) {
     digitalWrite(LED_PIN, LOW);
     uint64_t st = esp_sleep_get_ext1_wakeup_status();
-    move = (st & (1ULL << KEY_LEFT)) ? NEWS_BACK : NEWS_FORWARD;
+    move = NEWS_FORWARD;
     key = (st & (1ULL << KEY_LEFT)) ? KEY_LEFT : (st & (1ULL << KEY_MIDDLE)) ? KEY_MIDDLE : KEY_RIGHT;
     pause = longPress(key);
     if (!pause && key == KEY_RIGHT && g_airOnScreen) { dismiss = true; move = NEWS_STAY; }
+    if (!pause && key == KEY_LEFT) chooseApod(!apodChosen());  // SRF <-> NASA, back at SRF a new story
   }
   LOG("\n== eink-dashboard %lu (%s)%s, boot %u, wake causes 0x%x, PSRAM %u KB free\n", (unsigned long)FW_VERSION,
       FW_GIT, otaPendingVerify() ? " new, not confirmed yet" : "", (unsigned)g_boots, (unsigned)cause,
@@ -349,6 +406,7 @@ void setup() {
   dither::method = (dither::Method)DITHER_METHOD;
 
   Model m;
+  m.apodMode = apodChosen();
   m.fuelLabel = FUEL_LABEL;
   m.fuelStation = FUEL_STATION;
   m.fuelDetourKm = FUEL_DETOUR_KM;
@@ -480,8 +538,9 @@ void setup() {
           m.airOverlay ? "big" : dismiss ? "hidden" : m.air.tail ? "hint (tail)" : "hint");
   }
 
-  // ---- news: not while the coach covers the dashboard, so no story is used up unseen
-  if (!m.airOverlay) {
+  // ---- news or NASA's picture: not while the coach covers the dashboard, so no story is used up unseen
+  if (!m.airOverlay && m.apodMode) loadApod(m, online);
+  if (!m.airOverlay && !m.apodMode) {
     std::vector<std::vector<NewsItem>> feeds;
     auto feed = [&](const Buf& x) {
       std::vector<NewsItem> items = news::parseRss((const char*)x.data, x.len);
@@ -526,12 +585,13 @@ void setup() {
   if (g_fuelAt && m.now - g_fuelAt < FUEL_MAX_AGE_HOURS * 3600) m.fuelPrice = g_fuel;
   if (g_fuelAvgDate && m.now - g_fuelAvgDate < FUEL_AVG_MAX_AGE_DAYS * 86400) m.fuelAvg = g_fuelAvg;
   b.clear();
-  if (m.newsOk && !m.news.imageId.empty() && online) {
+  if (m.apodMode && m.apodOk) loadApodPicture(m, online);
+  if (!m.apodMode && m.newsOk && !m.news.imageId.empty() && online) {
     Buf img;
     uint32_t t0 = millis();
     if (httpGet(news::imageUrl(m.news.imageId).c_str(), img)) {
       LOG("  photo.jpg: %u bytes in %u ms\n", (unsigned)img.len, (unsigned)(millis() - t0));
-      image::decodeJpeg(img.data, img.len, m.photo);
+      image::decode(img.data, img.len, m.photo);
     }
     img.clear();
   }

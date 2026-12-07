@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:apod="https://science.nasa.gov/apod/">
+<channel>
+	<title>APOD Basic</title>
+	<description>Demo data in the format of https://science.nasa.gov/feed/apod-basic/ (text and picture are made up).</description>
+	<item>
+		<title>A Spiral Galaxy in Deep Focus</title>
+		<link>https://science.nasa.gov/image-article/apod-demo/</link>
+		<pubDate>Mon, 07 Dec 2026 05:05:00 +0000</pubDate>
+		<apod:hdurl>https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/2026/december/demo_galaxy.jpg?w=1824&#038;h=1216&#038;fit=clip</apod:hdurl>
+		<apod:credit>
+<![CDATA[<a href="https://example.org/">Demo Observatory</a>]]>
+</apod:credit>
+		<apod:explanation>
+<![CDATA[<strong>Explanation:</strong> What makes this <a href="https://example.org/">spiral galaxy</a> glow? Billions of stars crowd its yellowish core, while young blue stars and pink clouds of glowing <a href="https://example.org/">hydrogen</a> trace its winding arms. Dark lane<a href="https://example.org/">s</a> of dust cross the disk. The picture is a stack of many long exposures, deep enough to show faint stars far beyond the arms &#8211; light that left them before people walked on Earth.]]>
+</apod:explanation>
+	</item>
+	<item>
+		<title>Yesterday's Picture</title>
+		<pubDate>Sun, 06 Dec 2026 05:05:00 +0000</pubDate>
+	</item>
+</channel>
+</rss>

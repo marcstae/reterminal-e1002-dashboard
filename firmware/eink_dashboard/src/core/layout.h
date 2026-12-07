@@ -6,6 +6,8 @@
 namespace layout {
 
 void render(Canvas& c, const Model& m);
+// Area of NASA's picture of the day in the news tile (the firmware asks for it at twice this size).
+const int APOD_W = 272, APOD_H = 210;
 // Full-screen message (e.g. first start without Wi-Fi).
 void renderMessage(Canvas& c, const char* title, const char* body);
 // Nearly blank screen with a short centred note, for long pauses (empty battery, button pause):

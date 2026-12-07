@@ -19,6 +19,11 @@ struct HttpHeader {  // extra request header, e.g. the update server's access to
 };
 bool httpGet(const String& url, Buf& out, size_t maxBytes = 3 * 1024 * 1024, const HttpHeader* headers = nullptr,
              size_t nHeaders = 0);
+// Download only up to and including the first `marker` (e.g. "</item>" of a long feed), then hang up.
+bool httpGetUntil(const String& url, Buf& out, const char* marker, size_t maxBytes);
+// Last good copies on LittleFS (also for data that is not fetched on every wake-up).
+bool cacheLoad(const char* name, Buf& b);
+void cacheStore(const char* name, const Buf& b);
 // One try, the body goes straight into `sink` (for the firmware update: too big for a buffer).
 bool httpStream(const String& url, Stream& sink, const HttpHeader* headers, size_t nHeaders);
 // Download; a copy that passes `usable` is stored in the cache, otherwise the cached copy is loaded

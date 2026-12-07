@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "air.h"
+#include "apod.h"
 #include "canvas.h"
 #include "dither.h"
 #include "fuel.h"
@@ -338,6 +339,36 @@ static void testDither() {
   dither::method = dither::LINEAR_SIERRA;
 }
 
+// NASA picture of the day: the first item of the feed, HTML and entities out, picture URL, due time
+static void testApod() {
+  const std::string feed =
+      "<rss><channel><title>APOD Basic</title><item>\n\t\t<title>Deep &amp; Dark</title>\n"
+      "\t\t<pubDate>Mon, 07 Dec 2026 05:05:00 +0000</pubDate>\n"
+      "\t\t<apod:hdurl>https://assets.example/apod/2026/december/M31.JPG?w=1824&#038;h=1227&#038;fit=clip</apod:hdurl>\n"
+      "\t\t<apod:credit>\n<![CDATA[<a href=\"x\">Kay Ogetay</a> &amp; <b>Team</b>]]>\n</apod:credit>\n"
+      "\t\t<apod:explanation>\n<![CDATA[<strong>Explanation:</strong> Dark dust <a href=\"y\">lane</a>s cross "
+      "<a href=\"z\">M31</a>.<br>Light &#8211; old.<p>Next</p>]]>\n</apod:explanation>\n"
+      "</item><item><title>Older</title></item></channel></rss>";
+  Apod a;
+  CHECK(apod::parse(feed.data(), feed.size(), a), "parse");
+  CHECK(a.title == "Deep & Dark", "title '%s'", a.title.c_str());
+  CHECK(a.published == tu::utcMake(2026, 12, 7, 5, 5, 0), "date %lld", (long long)a.published);
+  CHECK(a.credit == "Kay Ogetay & Team", "credit '%s'", a.credit.c_str());
+  CHECK(a.explanation == "Dark dust lanes cross M31. Light - old. Next", "explanation '%s'", a.explanation.c_str());
+  CHECK(a.image == "https://assets.example/apod/2026/december/M31.JPG", "image '%s'", a.image.c_str());
+  CHECK(apod::imageUrl(a, 544, 420) == a.image + "?w=544&h=420&fit=clip", "url %s", apod::imageUrl(a, 544, 420).c_str());
+  CHECK(!apod::due(a, a.published + 23 * 3600) && apod::due(a, a.published + 24 * 3600), "due after a day");
+  // cut after the first item (the device hangs up there), a video day, nothing usable
+  std::string cut = feed.substr(0, feed.find("</item>") + 7);
+  Apod b;
+  CHECK(apod::parse(cut.data(), cut.size(), b) && b.title == a.title, "first item only");
+  std::string video = "<item><title>Solar Wind</title><apod:hdurl>https://www.youtube.com/embed/abc</apod:hdurl></item>";
+  CHECK(apod::parse(video.data(), video.size(), b) && b.image.empty() && apod::imageUrl(b, 10, 10).empty(), "video day");
+  std::string half = "<item><title>Half";
+  CHECK(!apod::parse(half.data(), half.size(), b), "broken item");
+  CHECK(!apod::parse("", 0, b) && apod::due(b, 0), "empty");
+}
+
 static void testLayout(const char* dir) {
   time_t now = tu::localMake(2026, 11, 27, 12, 10, 0);
   std::vector<uint8_t> rgb(480 * 270 * 3);
@@ -350,6 +381,27 @@ static void testLayout(const char* dir) {
   m.photo = {px1, 1, 1};
   render("photo_1x1", m, dir);
   m.photo = {};
+
+  // NASA's picture of the day instead of the story: wide, tall and no picture, long texts, not reachable
+  Model ap = base(now);
+  ap.apodMode = ap.apodOk = true;
+  ap.apod.title = "Deep Andromeda";
+  ap.apod.credit = "Kay Ogetay";
+  ap.apod.published = tu::utcMake(2026, 12, 7, 5, 5, 0);
+  ap.apod.explanation = "What are those clouds surrounding the Andromeda galaxy? This galaxy is often imaged because "
+                        "it is the nearest large spiral galaxy. The picture is so deep that unfamiliar filaments appear.";
+  ap.photo = {rgb.data(), 480, 270};
+  render("apod_wide", ap, dir);
+  ap.photo = {rgb.data(), 270, 480};
+  render("apod_tall", ap, dir);
+  ap.photo = {};
+  render("apod_no_picture", ap, dir);
+  ap.photo = {rgb.data(), 480, 270};
+  ap.apod.title = "The Northern Lights Over a Frozen Lake Under a Sky Full of Stars and a Rising Moon at Dawn";
+  ap.apod.credit = "A Very Long List of Photographers, Observatories and Image Processing Teams";
+  render("apod_long", ap, dir);
+  ap.apodOk = false;
+  render("apod_unreachable", ap, dir);
 
   Model x = base(now); x.weather.ok = false; render("no_weather", x, dir);
   x = base(now); x.newsOk = false; render("no_news", x, dir);
@@ -455,6 +507,7 @@ int main(int argc, char** argv) {
   testFuel();
   testAir();
   testDither();
+  testApod();
   testLayout(argc > 1 ? argv[1] : ".");
   printf("%d checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
