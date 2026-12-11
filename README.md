@@ -94,8 +94,8 @@ Druck bringt die SRF-Meldung zurück. Die Wahl steht im NVS und übersteht Strom
   Gerät liest nur bis zum ersten `</item>`, etwa 13 KB, und legt dann auf.
 - **Nur wenn fällig:** Ein neues Bild erscheint täglich um 05:05 UTC. Vorher bleibt das Gerät beim Feed-Eintrag
   im Flash-Cache und lädt gar nichts.
-- **Bild in passender Grösse:** NASAs Bildserver skaliert auf Wunsch (`?w=544&h=420&fit=clip`). Statt mehrerer
-  MB kommen so rund 30 KB JPEG. Das Bild wird einmal geladen und danach aus dem Flash-Cache genommen.
+- **Bild in passender Grösse:** Der Feed verweist auf das Original (`/content/dam/…`, mehrere MB). Die Firmware holt
+  dieselbe Datei über NASAs Bildserver (`/dynamicimage/assets/…?w=544&h=420&fit=clip`), so kommen rund 30 KB JPEG. Das Bild wird einmal geladen und danach aus dem Flash-Cache genommen.
 - **PNG und Video:** Einzelne Tage sind PNG, auch das dekodiert die Firmware. An einem Videotag ohne Bild
   erscheint nur der Text.
 - **Kein Verbrauch an SRF-Meldungen:** Solange das NASA-Bild angezeigt wird, verbraucht die Firmware keine
@@ -284,7 +284,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | iCal-Parser gegen [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events), 105 Zeitfenster mit Serien, Ausnahmen und Sommerzeit | 737 Vergleiche, **0 Abweichungen** |
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan: Parser (auch APOD mit Videotag und abgeschnittenem Feed), Rangliste, Lüft-Coach, Dithering und über 45 Bildschirmzustände | 163 Prüfungen, **0 Fehler** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan: Parser (auch APOD mit Videotag und abgeschnittenem Feed), Rangliste, Lüft-Coach, Dithering und über 45 Bildschirmzustände | 164 Prüfungen, **0 Fehler** |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |
 | Updates am Gerät | Installieren und Bestätigen, absichtlicher Absturz (Rückfall, kein erneuter Versuch), ein Bit im Chiffretext, ein Zeichen im Manifest, Zugriff ohne Token | alles wie erwartet, [Log](docs/logs/geraet_updates.log) |
 | am Gerät | Kaltstart, Timer, schnelles Wiederverbinden, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |

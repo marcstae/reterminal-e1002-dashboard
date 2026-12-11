@@ -56,6 +56,10 @@ bool parse(const char* xml, size_t len, Apod& out) {
   out.explanation = ex;
   std::string img = trim(text::sanitize(news::tag(item, "apod:hdurl")));  // &#038; -> &
   img = img.substr(0, img.find('?'));
+  // The feed now links the original under /content/dam/ (several MB, ?w= is ignored there). The same
+  // file under /dynamicimage/assets/ goes through NASA's image server, which scales it.
+  const std::string dam = "https://assets.science.nasa.gov/content/dam/";
+  if (img.rfind(dam, 0) == 0) img = "https://assets.science.nasa.gov/dynamicimage/assets/" + img.substr(dam.size());
   if (isPicture(img)) out.image = img;
   return !out.title.empty();
 }
