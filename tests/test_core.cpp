@@ -364,6 +364,13 @@ static void testApod() {
   CHECK(apod::parse(cut.data(), cut.size(), b) && b.title == a.title, "first item only");
   std::string video = "<item><title>Solar Wind</title><apod:hdurl>https://www.youtube.com/embed/abc</apod:hdurl></item>";
   CHECK(apod::parse(video.data(), video.size(), b) && b.image.empty() && apod::imageUrl(b, 10, 10).empty(), "video day");
+  // the feed links the unscaled original: the device must ask the scaling image server instead
+  std::string dam = "<item><title>Furnace</title><apod:hdurl>https://assets.science.nasa.gov/content/dam/science/cds/"
+                    "apod/apod/2026/december/2000x1321NGRST_Fornax.jpg</apod:hdurl></item>";
+  CHECK(apod::parse(dam.data(), dam.size(), b) &&
+            apod::imageUrl(b, 544, 420) == "https://assets.science.nasa.gov/dynamicimage/assets/science/cds/apod/apod/"
+                                           "2026/december/2000x1321NGRST_Fornax.jpg?w=544&h=420&fit=clip",
+        "original -> image server: %s", apod::imageUrl(b, 544, 420).c_str());
   std::string half = "<item><title>Half";
   CHECK(!apod::parse(half.data(), half.size(), b), "broken item");
   CHECK(!apod::parse("", 0, b) && apod::due(b, 0), "empty");
