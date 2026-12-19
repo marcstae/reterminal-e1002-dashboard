@@ -44,8 +44,9 @@ class ReleaseTest(unittest.TestCase):
             publish(raw, image + b"x", ok=False)
             changed = bytes([image[0] ^ 1]) + image[1:]
             publish(raw, changed, ok=False)
-            meta = json.loads(raw[64:])
-            for change in ({"layout": "other"}, {"file": "fw-5.enc"}, {"project": "other"}, {"size": 0}):
+            # A higher version makes each failure exercise the metadata check, not the downgrade guard.
+            meta = dict(json.loads(raw[64:]), version=5, file="fw-5.enc")
+            for change in ({"layout": "other"}, {"file": "fw-6.enc"}, {"project": "other"}, {"board": "other"}, {"size": 0}):
                 publish(raw[:64] + json.dumps({**meta, **change}).encode(), image, ok=False)
             self.assertEqual((live / "manifest.bin").read_bytes(), raw)
             self.assertEqual((live / "fw-4.enc").read_bytes(), image)

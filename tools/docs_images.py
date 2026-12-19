@@ -285,8 +285,8 @@ def chart_updates():
     im = Image.new("RGB", (W, H), SURFACE)
     d = ImageDraw.Draw(im)
     green, grey, accent = (229, 243, 233), (238, 238, 235), (0, 110, 60)
-    zones = [(20, 520, green, "Klartext und Schlüssel"), (540, 1100, grey, "unterwegs und auf dem Server: nur Chiffretext"),
-             (1120, 1620, green, "Klartext erst nach allen Prüfungen")]
+    zones = [(20, 520, green, "Klartext und Schlüssel"), (540, 1100, grey, "Die Firmware bleibt verschlüsselt"),
+             (1120, 1620, green, "Start erst nach der Prüfung")]
     for x0, x1, col, label in zones:
         d.rounded_rectangle((x0, 20, x1, H - 20), 22, fill=col)
         d.text((x0 + 24, 36), label, font=font(21, True), fill=accent if col == green else MUTED)
@@ -315,19 +315,20 @@ def chart_updates():
         else:  # horizontal: label above the line
             d.text((mx, my - 20), label, font=font(19, True), fill=INK, anchor="mm")
 
-    box(50, 90, 490, "Mac: tools/release.sh", ["Firmware bauen, Version = Bauzeit", "verschlüsseln: AES-256-GCM",
-                                                "Manifest signieren: ECDSA P-256", "privater Schlüssel bleibt hier"], 1)
-    b2 = box(590, 90, 1050, "dev: nginx im Container", ["schreibgeschützt, ohne Rechte", "nur manifest.bin + fw-*.enc",
-                                                     "kein offener Port"], 2)
+    box(50, 90, 490, "tools/release.sh auf dem Mac", ["Firmware bauen", "Mit AES-256-GCM verschlüsseln",
+                                                       "Manifest mit ECDSA P-256 signieren", "Paket mit dem Build vergleichen"], 1)
+    b2 = box(590, 90, 1050, "Update-Server auf dev", ["Host und Access-JWT prüfen", "Nur manifest.bin und fw-*.enc liefern",
+                                                  "Zugriff über die Docker-Bridge"], 2)
     b3 = b2 + 60
     box(590, b3, 1050, "Cloudflare Tunnel + Access", ["lässt nur das Service Token durch", "sonst 401 am Rand"], 3)
-    box(1150, 236, 1590, "reTerminal beim Aufwachen", ["Signatur, Version, Akku prüfen", "in den freien App-Slot entschlüsseln",
-                                                     "GCM-Tag + SHA-256 prüfen", "starten, bestätigen oder zurück"], 4)
+    box(1150, 236, 1590, "reTerminal beim Aufwachen", ["Signatur, Version, Layout und Akku prüfen",
+                                                       "In den freien App-Slot entschlüsseln", "GCM-Tag und SHA-256 prüfen",
+                                                       "Nach dem Bildwechsel bestätigen"], 4)
     arrow(490, 175, 590, 175, "ssh")
     arrow(820, b2, 820, b3, "holt")
     arrow(1050, b3 + 63, 1150, b3 + 63, "HTTPS")
-    d.text((W / 2, H - 46), "Weder Cloudflare noch der Server sehen WLAN-Passwort oder Kalender-Link, und ohne den "
-           "Signaturschlüssel auf dem Mac nimmt das Gerät keine Firmware an.", font=font(19), fill=MUTED, anchor="mm")
+    d.text((W / 2, H - 46), "Der private Signaturschlüssel bleibt auf dem Mac. Das Release-Skript signiert das Manifest automatisch.",
+           font=font(19), fill=MUTED, anchor="mm")
     im.save(os.path.join(IMG, "updates.png"), optimize=True)
 
 

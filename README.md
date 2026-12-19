@@ -304,6 +304,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
 | [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Dithering und über 45 Bildschirmzustände | 171 Prüfungen, **0 Fehler** |
 | [`tests/test_ota.py`](tests/test_ota.py) und [`server/access.test.mjs`](server/access.test.mjs) | Testschlüssel, beschädigte Pakete, Versionskonflikte, Zugriff mit gültigem oder falschem JWT | lokal bestanden |
+| SRF-Fotos und OTA am 19.12.2026 | 24 Bilder aus der SRF-Auswahl mit dem Firmware-Kern gerendert, Update über Cloudflare installiert | 24 von 24 mit Foto, zweimal [`running srf-480`](docs/logs/geraet_updates.log#L72) vom Gerät |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |
 | Updates am Gerät | Installieren und Bestätigen, absichtlicher Absturz (Rückfall, kein erneuter Versuch), ein Bit im Chiffretext, ein Zeichen im Manifest, Zugriff ohne Token | alles wie erwartet, [Log](docs/logs/geraet_updates.log) |
 | am Gerät | Kaltstart, Timer, schnelles Wiederverbinden, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
