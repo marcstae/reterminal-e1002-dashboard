@@ -69,7 +69,8 @@ static bool request(const String& url, Stream& sink, const HttpHeader* headers, 
   client.useBuiltinCACertBundle();
   client.setHandshakeTimeout(15);  // seconds; the default of 120 s would eat the watchdog's budget
   HTTPClient http;
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  // Access credentials belong only to the configured OTA origin.
+  http.setFollowRedirects(nHeaders ? HTTPC_DISABLE_FOLLOW_REDIRECTS : HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setTimeout(15000);
   http.setUserAgent("eink-dashboard/1.0");
   // plain "identity": some servers (tcs.ch) answer the default "identity;q=1,chunked;q=0.1,*;q=0" with gzip
@@ -136,23 +137,32 @@ bool httpGetUntil(const String& url, Buf& out, const char* marker, size_t maxByt
 }
 
 // cache last good downloads on LittleFS, so a failed fetch still shows recent data
-void cacheStore(const char* name, const Buf& b) {
-  File f = LittleFS.open(String("/") + name, "w");
+void cacheStore(const char* name, const Buf& b, const char* key) {
+  // One atomic file keeps a picture and its URL together, even if power fails mid-write.
+  const String path = String("/") + name;
+  const String tmp = path + ".tmp";
+  File f = LittleFS.open(tmp, "w");
   if (!f) return;
-  f.write(b.data, b.len);
+  const size_t prefix = key ? strlen(key) + 1 : 0;
+  bool ok = (!key || f.write((const uint8_t*)key, prefix) == prefix) && f.write(b.data, b.len) == b.len;
   f.close();
+  if (!ok || !LittleFS.rename(tmp, path)) LittleFS.remove(tmp);
 }
-bool cacheLoad(const char* name, Buf& b) {
+bool cacheLoad(const char* name, Buf& b, const char* key) {
   File f = LittleFS.open(String("/") + name, "r");
   if (!f) return false;
   b.clear();
+  const size_t prefix = key ? strlen(key) + 1 : 0;
+  for (size_t i = 0; i < prefix; ++i)
+    if (f.read() != (uint8_t)key[i]) return false;
+  const size_t expected = f.size() - f.position();
   uint8_t tmp[2048];
   while (f.available()) {
     int n = f.read(tmp, sizeof tmp);
     if (n <= 0 || !b.append(tmp, n)) break;
   }
   f.close();
-  return b.len > 0;
+  return b.len > 0 && b.len == expected;
 }
 bool fetchCached(const char* name, const String& url, Buf& b, bool& fromCache,
                  const std::function<bool(const Buf&)>& usable) {

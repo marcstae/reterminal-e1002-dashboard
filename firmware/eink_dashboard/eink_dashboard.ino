@@ -60,6 +60,7 @@ RTC_DATA_ATTR int g_failures = 0;
 RTC_DATA_ATTR uint8_t g_bssid[6];
 RTC_DATA_ATTR int32_t g_channel = 0;
 RTC_DATA_ATTR uint32_t g_boots = 0;
+RTC_DATA_ATTR char g_lastFrame[24] = "boot";
 RTC_DATA_ATTR float g_fuel = NAN;     // last station price and when it was fetched
 RTC_DATA_ATTR time_t g_fuelAt = 0;
 // screen care: seconds asleep since the panel last changed, and whether the "battery empty"
@@ -88,6 +89,7 @@ static void resetRtcState() {
   g_histN = g_back = g_failures = 0;
   g_channel = 0;
   g_boots = 0;
+  strcpy(g_lastFrame, "boot");
   g_fuel = g_fuelAvg = NAN;
   g_fuelAt = g_fuelAvgDate = g_fuelAvgAt = 0;
   g_quietS = 0;
@@ -174,11 +176,11 @@ static void readClimate(float& t, float& h) {
 }
 
 // ---------------------------------------------------------------- display
-static void showOnPanel(const uint8_t* px) {
+static bool showOnPanel(const uint8_t* px) {
   static const uint8_t NATIVE[6] = {0x0, 0x1, 0x2, 0x3, 0x5, 0x6};  // black white yellow red blue green
   const size_t n = Canvas::W * Canvas::H / 2;
   uint8_t* packed = (uint8_t*)ps_malloc(n);
-  if (!packed) { LOG("no memory for panel buffer\n"); return; }
+  if (!packed) { LOG("no memory for panel buffer\n"); return false; }
   g_airOnScreen = false;  // whatever comes now replaces the coach (the dashboard sets it again)
   for (size_t i = 0; i < n; i++) packed[i] = (NATIVE[px[2 * i] % 6] << 4) | NATIVE[px[2 * i + 1] % 6];
   hspi.begin(EPD_SCK, -1, EPD_MOSI, -1);
@@ -186,14 +188,26 @@ static void showOnPanel(const uint8_t* px) {
   epd.init(115200, true, 10, false);  // 115200 = print busy timings
   uint32_t t0 = millis();
   epd.writeNative(packed, nullptr, 0, 0, Canvas::W, Canvas::H, true, false, false);
+  const uint32_t start = millis();
   epd.refresh(false);
-  // GxEPD2 gives up after 20 s; Spectra 6 can take longer when cold -> wait for BUSY to release
-  uint32_t tb = millis();
-  while (digitalRead(EPD_BUSY) == LOW && millis() - tb < 45000) delay(50);
-  epd.hibernate();
+  // GxEPD2 returns after 20 s. A real refresh takes much longer than a brief BUSY pulse.
+  uint32_t busy = millis() - start;
+  while (millis() - start < 60000) {
+    uint32_t elapsed = millis() - start;
+    if (digitalRead(EPD_BUSY) == LOW) busy = elapsed;
+    else if (elapsed >= 1500 && elapsed - busy >= 50) break;
+    delay(5);
+  }
+  bool ready = digitalRead(EPD_BUSY) != LOW;
+  if (ready) epd.hibernate();
   free(packed);
+  if (!ready || busy < 4000 || busy >= 60000) {
+    LOG("panel: no completed refresh (BUSY %u ms)\n", (unsigned)busy);
+    return false;
+  }
   g_quietS = 0;
   LOG("panel refreshed in %u ms\n", (unsigned)(millis() - t0));
+  return true;
 }
 
 // ---------------------------------------------------------------- sleep scheduling
@@ -344,24 +358,32 @@ static void loadApod(Model& m, bool online) {
   m.apod = a;
 }
 
-// The picture at twice the tile's size (NASA's server scales it); downloaded once, then from the cache.
-static void loadApodPicture(Model& m, bool online) {
-  const std::string url = apod::imageUrl(m.apod, 2 * layout::APOD_W, 2 * layout::APOD_H);
-  if (url.empty()) return;  // a video day: text only
-  Buf u, img;
-  bool cached = cacheLoad("apod.url", u) && url == (const char*)u.data && cacheLoad("apod.img", img);
-  if (!cached && online) {
-    uint32_t t0 = millis();
-    if (httpGet(url.c_str(), img, 1536 * 1024)) {
-      LOG("  apod picture: %u bytes in %u ms\n", (unsigned)img.len, (unsigned)(millis() - t0));
-      Buf nu;
-      nu.append((const uint8_t*)url.c_str(), url.size());
-      cacheStore("apod.img", img);
-      cacheStore("apod.url", nu);
-    }
+// Only reuse the picture of this exact story/day. A failed download or decode gets a smaller variant.
+static void loadPicture(Model& m, bool online) {
+  const char* name = m.apodMode ? "apod.img" : "srf.img";
+  auto pictureUrl = [&](bool small) {
+    if (!m.apodMode) return news::imageUrl(m.news.imageId, small ? 320 : 480);
+    const int scale = small ? 1 : 2;
+    return apod::imageUrl(m.apod, scale * layout::APOD_W, scale * layout::APOD_H);
+  };
+  const std::string url = pictureUrl(false);
+  if (url.empty()) return;
+  Buf img;
+  if (cacheLoad(name, img, url.c_str()) && image::decode(img.data, img.len, m.photo)) {
+    LOG("  %s: cached %dx%d\n", name, m.photo.w, m.photo.h);
+    return;
   }
-  if (img.len && !image::decode(img.data, img.len, m.photo)) LOG("  apod picture: not decodable\n");
-  img.clear();
+  if (!online) return;
+  for (const auto& src : {url, pictureUrl(true)}) {
+    if (!httpGet(src.c_str(), img, m.apodMode ? 1536 * 1024 : 256 * 1024)) continue;
+    if (image::decode(img.data, img.len, m.photo)) {
+      LOG("  %s: %u bytes, %dx%d\n", name, (unsigned)img.len, m.photo.w, m.photo.h);
+      cacheStore(name, img, url.c_str());
+      return;
+    }
+    LOG("  %s: cannot decode %u bytes\n", name, (unsigned)img.len);
+  }
+  LOG("  %s: no usable picture\n", name);
 }
 
 // slowly changing values are fetched again only after `hours` (kept in RTC memory across deep sleep)
@@ -442,8 +464,7 @@ void setup() {
       layout::renderNotice(canvas, "Akku leer",
                            "Bitte aufladen. Das Bild ist gelöscht, damit sich nichts einbrennt. "
                            "Nach dem Laden startet das Display von selbst (oder sofort mit einer Taste).");
-      showOnPanel(px);
-      g_emptyShown = true;
+      g_emptyShown = showOnPanel(px);
     }
     sleepFor(2 * 3600);
   }
@@ -473,7 +494,7 @@ void setup() {
   if (!online) m.status = "offline";
 
   // ---- update: a newer release is installed and started right away (it then draws the dashboard)
-  OtaResult ota = online ? otaCheckAndInstall(m.batteryPct) : OTA_ERROR;
+  OtaResult ota = online ? otaCheckAndInstall(m.batteryPct, g_lastFrame) : OTA_ERROR;
   if (ota == OTA_INSTALLED) {
     LOG("restarting into the new firmware\n");
     Serial.flush();
@@ -557,6 +578,9 @@ void setup() {
     std::vector<NewsItem> pool = news::rank(feeds, m.now, NEWS_MAX_AGE_HOURS, NEWS_POOL);
     chooseStory(feeds, pool, move, m);
   }
+  // Give the picture priority over the large, infrequently updated fuel page.
+  b.clear();
+  if (m.newsOk || m.apodOk) loadPicture(m, online);
   // fuel: station price and Swiss average
   if (online && due(m.now, g_fuelAt, FUEL_REFRESH_HOURS)) {
     uint32_t t0 = millis();
@@ -585,16 +609,6 @@ void setup() {
   if (g_fuelAt && m.now - g_fuelAt < FUEL_MAX_AGE_HOURS * 3600) m.fuelPrice = g_fuel;
   if (g_fuelAvgDate && m.now - g_fuelAvgDate < FUEL_AVG_MAX_AGE_DAYS * 86400) m.fuelAvg = g_fuelAvg;
   b.clear();
-  if (m.apodMode && m.apodOk) loadApodPicture(m, online);
-  if (!m.apodMode && m.newsOk && !m.news.imageId.empty() && online) {
-    Buf img;
-    uint32_t t0 = millis();
-    if (httpGet(news::imageUrl(m.news.imageId).c_str(), img)) {
-      LOG("  photo.jpg: %u bytes in %u ms\n", (unsigned)img.len, (unsigned)(millis() - t0));
-      image::decode(img.data, img.len, m.photo);
-    }
-    img.clear();
-  }
   // after deep sleep syncTime() takes the RTC's time; NTP has normally answered during the downloads
   if (online) {
     // (the status reads COMPLETED only once, then it goes back to RESET: read it once per try)
@@ -613,15 +627,18 @@ void setup() {
   // ---- render + show
   uint32_t t0 = millis();
   layout::render(canvas, m);
+  const int pictureWidth = m.photo.w;
   image::release(m.photo);
   LOG("rendered in %u ms\n", (unsigned)(millis() - t0));
-  showOnPanel(px);
-  g_airOnScreen = m.airOverlay;
+  const bool shown = showOnPanel(px);
+  g_airOnScreen = shown && m.airOverlay;
+  snprintf(g_lastFrame, sizeof g_lastFrame, "%s-%d", !shown ? "panel-error" : m.airOverlay ? "overlay" :
+           m.apodMode ? "apod" : "srf", pictureWidth);
   free(px);
   // a new firmware stays only once it has been online, reached the update server (so it can still be
   // replaced) and drawn the dashboard; otherwise the next wake-up starts the previous one again
-  if (ota == OTA_OFF || ota == OTA_CURRENT || ota == OTA_HELD) otaConfirm();
-  else if (otaPendingVerify()) LOG("ota: new firmware not confirmed (update server not reached)\n");
+  if (shown && (ota == OTA_CURRENT || ota == OTA_HELD)) otaConfirm();
+  else if (otaPendingVerify()) LOG("ota: new firmware not confirmed (server or panel failed)\n");
 
   esp_timer_stop(wd);
   time_t now = time(nullptr);

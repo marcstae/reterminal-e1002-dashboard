@@ -5,6 +5,7 @@
 # Writes firmware/eink_dashboard/ota_build.h (version + update keys, git-ignored); the keys are
 # created in ~/.config/reterminal-ota on the first build.
 set -euo pipefail
+umask 077
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FQBN="esp32:esp32:esp32s3:FlashSize=32M,PSRAM=opi,PartitionScheme=app5M_little24M_32MB,CDCOnBoot=default,FlashMode=qio,UploadSpeed=460800,CPUFreq=240"
 [ "${1:-}" = "--fqbn" ] && { echo "$FQBN"; exit 0; }
@@ -22,14 +23,14 @@ VERSION="${FW_VERSION:-$(date +%y%m%d%H%M)}"
 GIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
 [ -n "$(git -C "$ROOT" status --porcelain -- firmware 2>/dev/null)" ] && GIT="$GIT+"
 PY="$("$ROOT/tools/ota_python.sh")"
+mkdir -p "$ROOT/host/build/fw"
+chmod 700 "$ROOT/host/build/fw"
 "$PY" "$ROOT/tools/ota_tool.py" header --version "$VERSION" --git "$GIT" --out "$FW/ota_build.h"
 arduino-cli compile -b "$FQBN" --output-dir "$ROOT/host/build/fw" "$FW"
 # the rollback depends on the sketch replacing the core's weak verifyRollbackLater(); a C++ definition
 # without extern "C" compiles fine but is never called, and every new firmware counts as good at once
 NM="$(ls ~/Library/Arduino15/packages/esp32/tools/esp-x32/*/bin/xtensa-esp32s3-elf-nm 2>/dev/null | tail -1)"
-if [ -z "$NM" ]; then
-  echo "Hinweis: xtensa-esp32s3-elf-nm nicht gefunden, Rückfall-Prüfung übersprungen."
-elif ! "$NM" "$ROOT/host/build/fw/eink_dashboard.ino.elf" | grep -q " T verifyRollbackLater$"; then
+if ! "$NM" "$ROOT/host/build/fw/eink_dashboard.ino.elf" | grep " T verifyRollbackLater$" >/dev/null; then
   echo "Fehler: verifyRollbackLater() ersetzt die Vorgabe des Cores nicht (extern \"C\" fehlt?)."
   echo "Ohne sie würde jede neue Firmware sofort bestätigt, und es gäbe keinen Rückfall."
   exit 1

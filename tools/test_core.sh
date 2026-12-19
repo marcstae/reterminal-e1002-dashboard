@@ -18,4 +18,5 @@ done
 clang "${F[@]}" -c "$CORE/fonts.c" -o "$OUT/obj/fonts.o"
 clang++ -std=c++17 "${F[@]}" -Wall -Wno-deprecated-declarations -I"$CORE" -I"$ROOT/host" -I"$JSON_INC" \
   "$ROOT/tests/test_core.cpp" "$OUT"/obj/*.o -o "$OUT/test_core"
+cd "$ROOT"
 ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "$OUT/test_core" "$OUT"

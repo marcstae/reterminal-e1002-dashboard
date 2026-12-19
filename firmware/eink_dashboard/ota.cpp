@@ -68,12 +68,16 @@ bool otaPendingVerify() {
 
 void otaConfirm() {
   if (!otaPendingVerify()) return;
-  if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) LOG("ota: firmware %lu confirmed\n", (unsigned long)FW_VERSION);
+  if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+    LOG("ota: could not confirm firmware\n");
+    return;
+  }
+  LOG("ota: firmware %lu confirmed\n", (unsigned long)FW_VERSION);
   nvsPut("tried", 0);
 }
 
 #ifndef OTA_AES_KEY_BYTES
-OtaResult otaCheckAndInstall(int) { return OTA_OFF; }
+OtaResult otaCheckAndInstall(int, const char*) { return OTA_OFF; }
 #else
 
 static const uint8_t AES_KEY[32] = OTA_AES_KEY_BYTES;
@@ -118,7 +122,8 @@ static bool parseManifest(const Buf& b, Manifest& m) {
   }
   JsonDocument doc;
   if (deserializeJson(doc, (const char*)b.data + 64, b.len - 64)) return false;
-  if (strcmp(doc["project"] | "", "eink-dashboard") != 0 || strcmp(doc["board"] | "", OTA_BOARD) != 0) {
+  if (strcmp(doc["project"] | "", "eink-dashboard") != 0 || strcmp(doc["board"] | "", OTA_BOARD) != 0 ||
+      strcmp(doc["layout"] | "", "s3-32-2x480000-v1") != 0) {
     LOG("ota: release is for another device\n");
     return false;
   }
@@ -127,9 +132,8 @@ static bool parseManifest(const Buf& b, Manifest& m) {
   m.keyId = doc["key_id"] | -1;
   m.file = doc["file"] | "";
   m.git = doc["git"] | "";
-  bool nameOk = m.file.startsWith("fw-") && m.file.endsWith(".enc") && m.file.length() < 32;
-  for (char c : m.file) nameOk = nameOk && (isalnum((unsigned char)c) || c == '-' || c == '.');
-  return m.version && m.size && nameOk && unhex(doc["sha256"].as<const char*>(), m.sha, 32) &&
+  return m.version && m.size && m.size <= 0x480000 && m.file == "fw-" + String(m.version) + ".enc" &&
+         unhex(doc["sha256"].as<const char*>(), m.sha, 32) &&
          unhex(doc["nonce"].as<const char*>(), m.nonce, 12);
 }
 
@@ -221,15 +225,20 @@ class OtaSink : public Stream {
   bool failed_ = false;
 };
 
-OtaResult otaCheckAndInstall(int batteryPct) {
+OtaResult otaCheckAndInstall(int batteryPct, const char* lastFrame) {
   if (!strlen(OTA_URL)) return OTA_OFF;
+  if (strncmp(OTA_URL, "https://", 8) != 0) return OTA_ERROR;
   if (psa_crypto_init() != PSA_SUCCESS) {
     LOG("ota: no crypto\n");
     return OTA_ERROR;
   }
-  const HttpHeader auth[] = {{"CF-Access-Client-Id", CF_ACCESS_CLIENT_ID},
+  char status[64];
+  snprintf(status, sizeof status, "%lu %s %.23s", (unsigned long)FW_VERSION,
+           otaPendingVerify() ? "pending" : "running", lastFrame);
+  const HttpHeader auth[] = {{"X-Dashboard-Status", status},
+                             {"CF-Access-Client-Id", CF_ACCESS_CLIENT_ID},
                              {"CF-Access-Client-Secret", CF_ACCESS_CLIENT_SECRET}};
-  const size_t nAuth = strlen(CF_ACCESS_CLIENT_ID) ? 2 : 0;
+  const size_t nAuth = strlen(CF_ACCESS_CLIENT_ID) ? 3 : 1;
   const String base = String(OTA_URL).endsWith("/") ? String(OTA_URL) : String(OTA_URL) + "/";
 
   uint32_t t0 = millis();
@@ -243,13 +252,13 @@ OtaResult otaCheckAndInstall(int batteryPct) {
   }
   LOG("ota: running %lu, server has %lu (%s) in %u ms\n", (unsigned long)FW_VERSION, (unsigned long)m.version,
       m.git.c_str(), (unsigned)(millis() - t0));
+  if (m.keyId != OTA_KEY_ID) return OTA_ERROR;
   if (m.version <= FW_VERSION) return OTA_CURRENT;
   const uint32_t bad = rolledBackVersion();
 
   const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
   const char* hold = nullptr;
-  if (m.keyId != OTA_KEY_ID) hold = "other update key: flash once over USB (tools/flash.sh)";
-  else if (!slot || m.size > slot->size) hold = "image does not fit";
+  if (!slot || slot->size != 0x480000 || m.size > slot->size) hold = "wrong app partition";
   else if (batteryPct >= 0 && batteryPct < OTA_MIN_BATTERY_PCT) hold = "battery too low";
   else if (millis() > OTA_LATEST_START_MS) hold = "no time left in this wake-up";
   else if (m.version == s_failVersion && s_failCount >= OTA_MAX_TRIES) hold = "failed too often, waiting for a newer release";

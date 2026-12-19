@@ -65,6 +65,11 @@ davon die besten 24.
 - **Dazwischen:** Meldungen ab Rang 9, damit die wichtigen nicht ungesehen verpuffen.
 
 `host/build/preview day host/demo` spielt einen ganzen Tag durch und zeigt, welche Meldung wann erscheint.
+
+Das Gerät lädt das Foto vor den Benzinpreisen. Aus der Bild-ID des Feeds holt es ein JPEG mit 480 Pixeln
+Breite. Scheitert der Abruf oder das Dekodieren, versucht es die 320-Pixel-Variante derselben Aufnahme.
+Pro Quelle (SRF und NASA) bleibt das letzte lesbare Bild zusammen mit seiner URL im Flash. Nur wenn die
+URL zur Meldung passt, erscheint das gespeicherte Foto. Sonst bleibt bei einem Ausfall der Text lesbar.
 </details>
 
 <details>
@@ -205,10 +210,10 @@ Verbindung. Cloudflare beendet TLS nämlich an seinem Rand.
 | Vertraulichkeit | AES-256-GCM, neuer Nonce pro Release. Der Schlüssel liegt nur auf dem Mac und im Gerät |
 | Echtheit | ECDSA P-256 über das Manifest. Der private Schlüssel verlässt den Mac nie |
 | Integrität | GCM-Tag, SHA-256 und ESP-Image-Prüfung, bevor der neue App-Slot aktiv wird |
-| Kein Downgrade | nur höhere Versionen, nur das passende Board |
-| Zugang | Cloudflare Access mit Service Token, sonst 401. nginx prüft zusätzlich das Access-JWT |
+| Kein Downgrade | Nur höhere Versionen mit passendem Board, Partitionslayout und Dateinamen |
+| Zugang | Cloudflare Access mit Service Token, sonst 401. nginx lässt Host und [Access-JWT](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) lokal prüfen (Signatur, Aussteller, App und Gültigkeit) |
 | Server | schreibgeschützter Container ohne Rechte, Port nur auf der Docker-Bridge |
-| Rückfall | Die neue Version bleibt nur, wenn sie online war, den Server erreicht und das Dashboard gezeichnet hat |
+| Rückfall | Die neue Version bleibt nur nach einem gültigen Manifest und einem abgeschlossenen Panel-Refresh laut BUSY-Signal |
 
 Die Prüfung kostet pro Aufwachen rund 2 s, ein Update rund 15 s. Unter 30 % Akku gibt es kein Update. Ein
 Fehlschlag stört das Dashboard nie. Nach drei Fehlversuchen oder einem Rückfall wartet das Gerät auf die nächste
@@ -217,21 +222,34 @@ Version; den Rückfall merkt es sich im NVS, das auch einen Absturz-Neustart üb
 <details>
 <summary><b>Einrichtung und Alltag</b></summary>
 
-1. **Server:** `server/compose.yaml` und `server/nginx.conf` auf den Docker-Host kopieren, dann
-   `docker compose up -d`. Aktualisieren geht mit `docker compose pull && docker compose up -d`.
-2. **Cloudflare Zero Trust:**
+1. **Cloudflare Zero Trust**
    - Im Tunnel einen Public Hostname auf `http://172.17.0.1:8187` anlegen.
    - Ein Service Token erstellen.
    - Für den Hostname eine Self-hosted-Applikation mit der Policy *Service Auth: Service Token* anlegen und
      «Return 401 Response» einschalten.
    - Eine WAF-Regel gegen Skripte (z. B. `curl`, `httpclient`) darf den User-Agent `eink-dashboard/…` nicht treffen.
+2. **Server** – Den Ordner `server/` nach `~/docker-compose/reterminal-ota/` auf den Docker-Host mit Python 3
+   kopieren. In der dortigen `.env` den Hostnamen `OTA_HOST` ohne Protokoll, den Teamnamen `CF_TEAM` ohne
+   `.cloudflareaccess.com` und den AUD-Tag `CF_AUD` der Dashboard-App eintragen. Die App eines anderen
+   Projekts auf demselben Host hat ihren eigenen AUD-Tag. Den Geräte-Token braucht der Server nicht.
+   `mkdir -p ~/docker-data/reterminal-ota/releases` ausführen und im Compose-Ordner
+   `docker compose up -d --build` starten. Der Benutzer mit UID 1000 braucht Lesezugriff auf die Releases.
 3. **`secrets.h`:** `OTA_URL`, `CF_ACCESS_CLIENT_ID` und `CF_ACCESS_CLIENT_SECRET` eintragen.
 4. **Einmal per USB flashen:** `tools/flash.sh`. Der erste Build legt die Schlüssel in `~/.config/reterminal-ota/` an.
    Diesen Ordner gut sichern, ohne ihn gehen Updates nur noch per USB.
 
 **Im Alltag:** `tools/release.sh`. Die Version ist die Bauzeit (`JJMMTTHHMM`), mindestens aber die Version auf
 dem Server plus eins. Veröffentlicht wird nur committeter Code; für Tests gibt es `RELEASE_DIRTY=1`. Der Build bricht ab,
-wenn die Rückfall-Funktion den Arduino-Core nicht wirklich ersetzt. Das Log zeigt Zeilen mit `ota:`.
+wenn die Rückfall-Funktion den Arduino-Core nicht wirklich ersetzt. Das Manifest wird automatisch mit den
+vorhandenen Schlüsseln signiert. Der Server sperrt den Ordner während der Veröffentlichung, lehnt ältere oder
+widersprüchliche Versionen ab und aktiviert das Manifest erst nach vollständiger Übertragung. Für einen
+Rückweg den gewünschten Code mit höherer Versionsnummer veröffentlichen.
+
+**Kontrolle** – Das serielle Log zeigt Zeilen mit `ota:`. In `docker logs reterminal-ota` steht beim
+regulären Manifestabruf die laufende Firmwareversion, `pending` oder `running` und der letzte
+Anzeigezustand. `running srf-480` bedeutet, dass die Firmware läuft, beim letzten Dashboard ein
+480 Pixel breites SRF-Foto dekodiert hat und der Panel-Refresh abgeschlossen wurde. `srf-0` bedeutet
+kein Foto. Beim ersten Start steht `boot`. Der Status enthält keine Bildadresse oder Kalenderdaten.
 
 **Schlüssel wechseln:** `.venv/bin/python3 tools/ota_tool.py rotate`, danach `tools/flash.sh` per USB. Über das
 Netz geht das bewusst nicht: Ein verratener alter Schlüssel würde den neuen gleich mitverraten.
@@ -284,7 +302,8 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | iCal-Parser gegen [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events), 105 Zeitfenster mit Serien, Ausnahmen und Sommerzeit | 737 Vergleiche, **0 Abweichungen** |
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan: Parser (auch APOD mit Videotag und abgeschnittenem Feed), Rangliste, Lüft-Coach, Dithering und über 45 Bildschirmzustände | 164 Prüfungen, **0 Fehler** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Dithering und über 45 Bildschirmzustände | 171 Prüfungen, **0 Fehler** |
+| [`tests/test_ota.py`](tests/test_ota.py) und [`server/access.test.mjs`](server/access.test.mjs) | Testschlüssel, beschädigte Pakete, Versionskonflikte, Zugriff mit gültigem oder falschem JWT | lokal bestanden |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |
 | Updates am Gerät | Installieren und Bestätigen, absichtlicher Absturz (Rückfall, kein erneuter Versuch), ein Bit im Chiffretext, ein Zeichen im Manifest, Zugriff ohne Token | alles wie erwartet, [Log](docs/logs/geraet_updates.log) |
 | am Gerät | Kaltstart, Timer, schnelles Wiederverbinden, Zeiten jeder Phase | [Log](docs/logs/geraet_aufwachen.log) |
@@ -298,6 +317,8 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 pip install -r tools/requirements.txt
 python3 tests/test_ics.py                      # Kalender (oder --ics eigener.ics)
 tools/test_core.sh                             # Kern, Bilder in host/build/test_core
+python3 tests/test_ota.py                      # lokale Testpakete ohne Gerät
+npm ci --prefix server && node --test server/access.test.mjs  # Node.js 24
 python3 tools/dither_eval.py table --imgs DIR  # Dithering-Messung auf eigenen Bildern
 python3 tools/docs_images.py                   # alle Bilder dieser README neu erzeugen
 ```
@@ -338,7 +359,7 @@ Log ist harmlos.
 firmware/eink_dashboard/   Arduino-Sketch: config.h, secrets.example.h, net.cpp (Downloads), ota.cpp (Updates)
   src/core/                portabler Kern: Layout, iCal, Wetter, News, NASA-Bild, Benzin, Lüft-Coach, Dithering, Fonts
 host/                      Mac-Vorschau mit demselben Kern, Demo-Daten
-server/                    Update-Server (Docker Compose, nginx)
+server/                    Update-Server (Docker Compose, nginx, JWT-Prüfung und Release-Empfang)
 tests/                     Kalender- und Kern-Tests
 tools/                     bauen, flashen, Release, Log, Vorschau, Messungen, README-Bilder
 docs/                      Bilder und Messprotokolle
@@ -366,4 +387,4 @@ ArduinoJson (MIT) · Sensirion SHT4x (BSD-3) · Dithering-Nachbau und Paletten-M
 [Lizenz und Änderungen](firmware/eink_dashboard/src/core/LICENSE-epdoptimize.txt)) · Wetter von Open-Meteo
 (CC BY 4.0) · Astronomiebild des Tages von [NASA APOD](https://science.nasa.gov/apod/) (Bilder mit dem
 Nachweis der jeweiligen Urheber; das Demobild ist synthetisch) · Benzinpreise von villoel.ch und TCS (ohne Gewähr) · [Kodak-Testbilder](https://r0k.us/graphics/kodak/)
-· Update-Werkzeuge mit cryptography (Apache-2.0 / BSD) · Update-Server nginx (BSD-2)
+· Update-Werkzeuge mit cryptography (Apache-2.0 / BSD) · Update-Server nginx (BSD-2) und jose (MIT)

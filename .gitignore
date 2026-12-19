@@ -12,4 +12,6 @@ tools/imgs/
 tools/results_*.json
 __pycache__/
 .venv/
+server/.env
+server/node_modules/
 .DS_Store

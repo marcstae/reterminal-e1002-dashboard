@@ -20,7 +20,7 @@ enum OtaResult {
 };
 
 // Looks for a newer release and installs it. Call online, with the clock set; batteryPct -1 = unknown.
-OtaResult otaCheckAndInstall(int batteryPct);
+OtaResult otaCheckAndInstall(int batteryPct, const char* lastFrame);
 // The running firmware is new and not confirmed yet (it is rolled back if it sleeps or restarts unconfirmed).
 bool otaPendingVerify();
 // Keep the running firmware: call once it has shown it works (online, update server reached, panel drawn).

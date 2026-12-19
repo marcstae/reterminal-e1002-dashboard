@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <fstream>
 #include <string>
 #include <vector>
 #include "air.h"
@@ -12,6 +13,7 @@
 #include "canvas.h"
 #include "dither.h"
 #include "fuel.h"
+#include "image.h"
 #include "layout.h"
 #include "news.h"
 #include "text.h"
@@ -77,6 +79,13 @@ static void testTime() {
 
 // ------------------------------------------------------------------ news
 static void testNews() {
+  std::string feed = rss({item("Test", "/news/a", "", "", "&lt;img src=\"https://www.srf.ch/static/cms/images//320ws/b415b3.webp\" &gt;Lead."),
+                          item("Test", "/news/b", "", "", "&lt;img src=\"/images/320ws/a/b.jpg\"&gt;")});
+  auto images = news::parseRss(feed.data(), feed.size());
+  CHECK(images.size() == 2 && images[0].lead == "Lead." && images[0].imageId == "b415b3" &&
+        news::imageUrl(images[0].imageId) == "https://www.srf.ch/static/cms/images/480ws/b415b3.jpg" &&
+        news::imageUrl(images[0].imageId, 320) == "https://www.srf.ch/static/cms/images/320ws/b415b3.jpg", "SRF feed image variants");
+  CHECK(images.size() == 2 && news::imageUrl(images[1].imageId).empty(), "reject invalid image id");
   time_t now = tu::localMake(2026, 11, 27, 12, 0, 0);
   // pubDate parsing incl. offsets, kicker split, guid
   std::string doc = rss({item("Dach – Titel", "https://www.srf.ch/news/schweiz/a", "Fri, 27 Nov 2026 11:55:39 +0100", "urn:1"),
@@ -376,6 +385,20 @@ static void testApod() {
   CHECK(!apod::parse("", 0, b) && apod::due(b, 0), "empty");
 }
 
+static void testPicture() {
+  Photo p;
+  CHECK(!image::decode(nullptr, 0, p) && !p.rgb, "empty picture");
+  const uint8_t html[] = "<html>no picture</html>";
+  CHECK(!image::decode(html, sizeof html, p) && !p.rgb, "HTTP 200 with HTML");
+  std::ifstream file("host/demo/photo.jpg", std::ios::binary);
+  std::vector<uint8_t> jpeg(std::istreambuf_iterator<char>(file), {});
+  CHECK(jpeg.size() > 2, "missing demo picture");
+  if (jpeg.size() <= 2) return;
+  CHECK(!image::decode(jpeg.data(), jpeg.size() - 2, p) && !p.rgb, "truncated JPEG");
+  CHECK(image::decode(jpeg.data(), jpeg.size(), p) && p.w == 480 && p.h == 270, "valid JPEG after failure");
+  image::release(p);
+}
+
 static void testLayout(const char* dir) {
   time_t now = tu::localMake(2026, 11, 27, 12, 10, 0);
   std::vector<uint8_t> rgb(480 * 270 * 3);
@@ -514,6 +537,7 @@ int main(int argc, char** argv) {
   testFuel();
   testAir();
   testDither();
+  testPicture();
   testApod();
   testLayout(argc > 1 ? argv[1] : ".");
   printf("%d checks, %d failed\n", checks, fails);

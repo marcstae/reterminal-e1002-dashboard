@@ -88,7 +88,9 @@ std::vector<NewsItem> parseRss(const char* xml, size_t len) {
     size_t ws = img == std::string::npos ? img : desc.find("ws/", img);
     if (ws != std::string::npos) {
       size_t s = ws + 3, e = desc.find('.', s);
-      if (e != std::string::npos && e - s < 24) n.imageId = desc.substr(s, e - s);
+      if (e != std::string::npos && e > s && e - s < 24 &&
+          desc.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", s) == e)
+        n.imageId = desc.substr(s, e - s);
     }
     n.lead = text::sanitize(stripTags(desc));
     if (!n.title.empty()) out.push_back(n);
@@ -181,6 +183,7 @@ bool inWindows(time_t t, const Window* w, int n) {
 }
 
 std::string imageUrl(const std::string& id, int width) {
+  if (id.empty()) return "";
   return "https://www.srf.ch/static/cms/images/" + std::to_string(width) + "ws/" + id + ".jpg";
 }
 
