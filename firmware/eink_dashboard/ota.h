@@ -2,6 +2,7 @@
 // (tools/release.sh), checked here before the new firmware is switched on. See README "Updates über das Netz".
 #pragma once
 #include <Arduino.h>
+#include "net.h"
 
 #if __has_include("ota_build.h")
 #include "ota_build.h"  // version and keys, written for every build by tools/build_fw.sh
@@ -21,6 +22,8 @@ enum OtaResult {
 
 // Looks for a newer release and installs it. Call online, with the clock set; batteryPct -1 = unknown.
 OtaResult otaCheckAndInstall(int batteryPct, const char* lastFrame);
+// GET a small file from the update server, with the device's access. False if it is not set up.
+bool otaServerGet(const char* file, Buf& out, size_t maxBytes);
 // The running firmware is new and not confirmed yet (it is rolled back if it sleeps or restarts unconfirmed).
 bool otaPendingVerify();
 // Keep the running firmware: call once it has shown it works (online, update server reached, panel drawn).

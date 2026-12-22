@@ -13,6 +13,7 @@
 #include "canvas.h"
 #include "dither.h"
 #include "fuel.h"
+#include "home.h"
 #include "image.h"
 #include "layout.h"
 #include "news.h"
@@ -239,6 +240,16 @@ static void testAir() {
   CHECK(isnan(air::outdoorMean24(Weather(), 1000000)), "no hours -> NAN");
 }
 
+// ------------------------------------------------------------------ who is home
+static void testHome() {
+  auto p = [](const std::string& s) { return home::parse(s.data(), s.size(), 4); };
+  CHECK(p("{\"entity_id\":\"sensor.x\",\"state\":\"hha?\",\"attributes\":{}}") == "hha?", "states");
+  // anything else is unknown, never "away"
+  for (const char* s : {"", "<html>502</html>", "{\"message\":\"Entity not found.\"}", "{\"state\":\"unavailable\"}",
+                        "{\"state\":\"home\"}", "{\"state\":\"hha\"}", "{\"state\":\"hhaah\"}", "{\"state\":null}", "{\"state\":\"hh"})
+    CHECK(p(s) == "????", "unusable answer: %s", s);
+}
+
 // ------------------------------------------------------------------ layout under many models
 static std::vector<uint8_t> g_px(Canvas::W * Canvas::H);
 static int shot = 0;
@@ -284,6 +295,7 @@ static Model base(time_t now) {
   m.news.lead = "Ein Lead mit etwa hundertzwanzig Zeichen, so wie SRF sie schreibt, damit die Spalte realistisch gefuellt wird.";
   m.fuelPrice = 1.75f; m.fuelAvg = 1.83f; m.fuelDetourKm = 13; m.fuelL100km = 11.37f; m.fuelFillLitres = 50;
   m.indoorTemp = 21.6f; m.indoorHum = 46; m.batteryPct = 87;
+  m.people = {{"Miriam", 'w', 'h'}, {"Peter", 'm', 'a'}, {"Jonas", 'm', 'h'}, {"Laura", 'w', '?'}};
   return m;
 }
 
@@ -514,12 +526,25 @@ static void testLayout(const char* dir) {
     y.airOverlay = true;
     render("air_cool_no_hours", y, dir);
   }
-  {  // a full status line: data old, battery low and the coach hint - the daylight band gives way
+  // who is home: all, nobody, unknown, not set up
+  auto greens = [&](const Model& y) {  // green pixels in the status line
+    render("home", y, dir);
+    int n = 0;
+    for (int i = 453 * Canvas::W; i < Canvas::W * Canvas::H; i++) n += g_px[i] == C_GREEN;
+    return n;
+  };
+  x = base(now); for (auto& p : x.people) p.state = 'h'; const int all = greens(x);
+  for (auto& p : x.people) p.state = 'a'; CHECK(greens(x) == 0, "nobody home: no green tile");
+  for (auto& p : x.people) p.state = '?'; CHECK(greens(x) == 0, "unknown: no green tile");
+  x.people[0].state = 'h'; const int one = greens(x);
+  CHECK(one > 1000 && all > 3 * one, "green tiles: one %d, all %d", one, all);
+  x.people.clear(); CHECK(greens(x) == 0, "not set up: nothing drawn");
+  {  // a full status line: data old, battery low and the coach hint - the people still fit
     Model y = base(now);
     y.status = "Daten alt"; y.batteryPct = 4;
     y.indoorTemp = 21; y.indoorHum = 63; y.weather.humidity = 72; y.weather.temp = 11;
     y.air = air::advise(21, 63, 11, 72, 3, 0, 0.60f, AirAdvice::NONE);
-    render("status_crowded", y, dir);
+    CHECK(greens(y) > 1000, "crowded status line: who is home is missing");
   }
   // notices
   Canvas c(g_px.data());
@@ -535,6 +560,7 @@ int main(int argc, char** argv) {
   testTime();
   testNews();
   testFuel();
+  testHome();
   testAir();
   testDither();
   testPicture();

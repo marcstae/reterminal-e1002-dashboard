@@ -13,5 +13,6 @@ tools/results_*.json
 __pycache__/
 .venv/
 server/.env
+server/ha_token.conf
 server/node_modules/
 .DS_Store

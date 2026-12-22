@@ -10,3 +10,7 @@
 // Cloudflare Access service token for that host (Zero Trust > Access > Service Auth)
 // #define CF_ACCESS_CLIENT_ID "xxxxxxxx.access"
 // #define CF_ACCESS_CLIENT_SECRET "xxxxxxxx"
+
+// Who is home, in the status line (optional, see README "Wer ist zuhause"): name and figure
+// ('m' or 'w'), in the order of the letters in Home Assistant's sensor. Without it the line stays empty.
+// #define HOME_PEOPLE {{"Anna", 'w'}, {"Ben", 'm'}}

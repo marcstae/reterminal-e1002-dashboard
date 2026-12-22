@@ -53,6 +53,9 @@
 #define NIGHT_FROM_HOUR 23     // no refresh between 23:xx ...
 #define NIGHT_TO_HOUR 6        // ... and 06:00
 #define RETRY_MINUTES 5        // after a failed Wi-Fi attempt
+// Who is home (names: HOME_PEOPLE in secrets.h): in between, during the day, only look and redraw
+// when someone came or left. Longer = less battery.
+#define HOME_CHECK_MINUTES 10
 
 // Screen care (Seeed: refresh at least once a day, clear the screen when the device is not used)
 #define BATTERY_EMPTY_PCT 5    // at or below: replace the dashboard by a blank "battery empty" notice

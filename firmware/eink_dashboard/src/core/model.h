@@ -70,6 +70,12 @@ struct AirAdvice {
   float tWall = NAN, rhWall = NAN;  // estimated at the coldest spot of an outer wall (corner, reveal)
 };
 
+struct Person {
+  std::string name;
+  char figure = 'm';  // w = with long hair
+  char state = '?';  // h = home, a = away, ? = unknown (see home.h)
+};
+
 struct Model {
   time_t now = 0;
 
@@ -96,6 +102,7 @@ struct Model {
   AirAdvice air;            // ventilation coach
   std::vector<std::pair<time_t, float>> rhHistory;  // indoor humidity of the last refreshes, oldest first
   bool airOverlay = false;  // show it big, over the dashboard
+  std::vector<Person> people;  // who is home, for the status line; empty = not set up
   int batteryPct = -1;      // -1 = unknown
   bool usbPower = false;
   std::string status;       // short problem note for the footer, empty if all good

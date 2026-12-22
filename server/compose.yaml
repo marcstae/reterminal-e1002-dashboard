@@ -52,6 +52,13 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Token für Home Assistant (chmod 600, nicht im Repo); ohne Home Assistant eine leere Datei
+      - type: bind
+        source: ./ha_token.conf
+        target: /etc/nginx/ha_token.conf
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 60s

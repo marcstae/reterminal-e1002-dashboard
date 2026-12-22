@@ -3,16 +3,17 @@
 Eigene Firmware für das **Seeed reTerminal E1002** (ESP32-S3, 7,3" E Ink Spectra 6, 800 × 480, sechs Farben).
 Das Display holt sich alles selbst übers WLAN, zeichnet es neu und schläft bis zur nächsten halben Stunde.
 
-<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard aus abgerundeten Kacheln auf Schwarz: Datum, Wetter jetzt, 24 Stunden, Termine, 4 Tage, SRF-Meldung und Benzinpreis"></p>
+<p align="center"><img src="docs/img/dashboard.png" width="800" alt="Dashboard aus abgerundeten Kacheln auf Schwarz: Datum, Wetter jetzt, 24 Stunden, Termine, 4 Tage, SRF-Meldung, Benzinpreis und unten, wer zuhause ist"></p>
 <p align="center"><sub>Gerendert vom selben Code wie auf dem Gerät, mit Demo-Daten. Das Foto ist ein Kodak-Testbild.</sub></p>
 
 - **Alles auf einen Blick:** Termine mit dem Wetter zur Startzeit, Wetter für 24 Stunden und 4 Tage, bei jedem
-  Refresh eine neue SRF-Top-Meldung, Benzinpreis mit «Lohnt sich die Fahrt?», Raumklima und Tageslicht.
+  Refresh eine neue SRF-Top-Meldung, Benzinpreis mit «Lohnt sich die Fahrt?» und Raumklima.
+- **[Wer ist zuhause](#wer-ist-zuhause):** auf einen Blick, aus der Anwesenheitserkennung von Home Assistant.
 - **[SRF oder NASA](#srf-oder-nasa):** Die linke Taste wechselt zwischen SRF-Meldung und Astronomiebild des Tages.
 - **[Lüft-Coach](#lüft-coach):** sagt, wann Lüften gegen Feuchte oder Hitze hilft, mit Bauphysik statt Faustregel.
 - **[Updates über das Netz](#updates-über-das-netz):** Ende zu Ende verschlüsselt, signiert, mit automatischem Rückfall.
 - **[Fotos in sechs Farben](#fotos-in-sechs-farben):** gemessenes Rasterverfahren, dazu epdoptimize zum Vergleich.
-- **Wochenlang ohne Kabel:** rund 45 s wach pro halbe Stunde, sonst Deep Sleep.
+- **Wochenlang ohne Kabel:** rund 45 s wach pro halbe Stunde und dazwischen zweimal ein paar Sekunden, sonst Deep Sleep.
 - **Auf dem Mac prüfbar:** Vorschau und Tests laufen mit dem Code der Firmware.
 
 ## Der Bildschirm
@@ -28,7 +29,7 @@ Das Display holt sich alles selbst übers WLAN, zeichnet es neu und schläft bis
 | 5 | Die nächsten 4 Tage | Open-Meteo |
 | 6 | SRF-Meldung mit Foto, Dachzeile, Titel und Lead, oder das NASA-Bild des Tages | SRF-RSS «Schweiz» und Startseite, [NASA APOD](https://science.nasa.gov/apod/) |
 | 7 | Benzin bei Villoel und im Schweizer Schnitt, grün wenn sich die Fahrt lohnt | [Villoel](https://www.villoel.ch/preise/), [TCS](https://www.tcs.ch/de/camping-reisen/reiseinformationen/wissenswertes/fahrkosten-gebuehren/benzinpreise-schweiz.php) |
-| 8 | Raumklima, Tageslicht-Band, Hinweise, Akku, Zeitpunkt | SHT40, Open-Meteo, Akkuspannung |
+| 8 | Raumklima, wer zuhause ist, Hinweise, Akku, Zeitpunkt | SHT40, Home Assistant, Akkuspannung |
 
 Abgerundete Kacheln auf Schwarz, ohne Titel. Farbe trägt Bedeutung: Rot für «heute» und was Aufmerksamkeit braucht,
 Grün oder Rot beim Benzin.
@@ -107,6 +108,41 @@ Druck bringt die SRF-Meldung zurück. Die Wahl steht im NVS und übersteht Strom
   SRF-Meldungen. Zurück bei SRF kommt die wichtigste noch nicht gezeigte.
 </details>
 
+## Wer ist zuhause
+
+Unten steht für jede Person eine Kachel: **grün mit farbigem Kopf** heisst zuhause, **nur Umriss ohne Farbe** heisst
+weg, mit **«?»** ist es unbekannt, etwa während Home Assistant startet. Namen und Frisur (kurz oder lang) stehen in
+`secrets.h`. Ohne `HOME_PEOPLE` bleibt der Platz leer.
+
+Zwischen zwei Aktualisierungen wacht das Gerät tagsüber alle 10 Minuten kurz auf (`HOME_CHECK_MINUTES`). Es zeichnet
+nur neu, wenn jemand gekommen oder gegangen ist, und behält dabei die SRF-Meldung. Ein Tastendruck aktualisiert sofort.
+
+<details>
+<summary><b>Einrichtung mit Home Assistant</b></summary>
+
+Das Gerät fragt nicht Home Assistant, sondern den Pfad `/presence` auf dem [Update-Server](#updates-über-das-netz). nginx
+liest dort genau einen Sensor. So liegt kein Home-Assistant-Token im Gerät, und Cloudflare sieht nur Buchstaben, keine Namen.
+
+1. **Sensor** in `configuration.yaml`, ein Buchstabe pro Person in der Reihenfolge von `HOME_PEOPLE`. Als Quelle
+   eignen sich Tracker eines Routers, z. B. aus der UniFi-Integration:
+   ```yaml
+   template:
+     - sensor:
+         - name: "Eingang"
+           unique_id: eingang
+           state: >-
+             {% for e in ['device_tracker.anna', 'device_tracker.ben'] -%}
+             {{ 'h' if states(e) == 'home' else 'a' if states(e) == 'not_home' else '?' }}
+             {%- endfor %}
+   ```
+2. **Token** eines eigenen Benutzers der Gruppe `system-read-only` in `ha_token.conf` neben der `compose.yaml` (`chmod 600`):
+   `proxy_set_header Authorization "Bearer …";`. Ohne Home Assistant muss die Datei leer vorhanden sein.
+3. **`HOME_PEOPLE`** in `secrets.h` eintragen und die Firmware veröffentlichen.
+
+UniFi gilt als «weg», wer 5 Minuten nicht gesehen wurde. iPhones brauchen für das eigene WLAN eine feste private Adresse
+(«Fest» oder «Aus»). Bei «Rotierend» wechselt sie alle zwei Wochen, und der Tracker findet das Gerät nicht mehr.
+</details>
+
 ## Lüft-Coach
 
 <img src="docs/img/lueften.png" width="800" alt="Einblendung «Jetzt lüften»: 5 Minuten Fenster weit auf, Balken für das Wasser in der Luft innen und aussen und für die kalte Wandecke, daneben der Verlauf der Raumfeuchte">
@@ -162,9 +198,10 @@ Ort, Feeds, Intervalle und Nachtpause stehen in [`config.h`](firmware/eink_dashb
 
 <img src="docs/img/ablauf.png" width="720" alt="Zeitlicher Ablauf eines Aufwachens: WLAN, Downloads, Zeichnen, 29 s Panel-Refresh">
 
-Das Gerät wacht kurz nach :00 und :30 auf, zwischen 23 und 6 Uhr nur um Mitternacht. Ein Durchgang dauert rund
+Das Gerät wacht kurz nach :00 und :30 auf, zwischen 23 und 6 Uhr nur um Mitternacht. Dazwischen schaut es tagsüber
+alle 10 Minuten nach, [wer zuhause ist](#wer-ist-zuhause). Ein voller Durchgang dauert rund
 45 s, davon 29 s allein der Refresh des Panels. Das WLAN steht nach 1,6 s, ab dem zweiten Mal ohne Suchlauf.
-Geschätzt reicht der Akku gut 5 Wochen; gemessen ist das nicht.
+Geschätzt reicht der Akku knapp 4 Wochen; gemessen ist das nicht.
 
 <details>
 <summary><b>Robustheit, Displaypflege und Akku im Detail</b></summary>
@@ -179,8 +216,9 @@ Geschätzt reicht der Akku gut 5 Wochen; gemessen ist das nicht.
   und bleiben über den Deep Sleep erhalten.
 - **Displaypflege** nach Seeed: mindestens einmal täglich neu zeichnen. Bei 5 % Akku ersetzt «Akku leer» das Bild,
   bevor das Gerät ausgeht. Nach dem Laden startet es von selbst.
-- **Akku-Schätzung:** 35 Durchgänge à 45 s pro Tag bei rund 1 mAh pro 42 s ergeben gut 38 mAh. Bei angenommenen
-  1500 mAh nutzbarer Kapazität sind das rund 39 Tage.
+- **Akku-Schätzung:** 35 Durchgänge à 45 s pro Tag bei rund 1 mAh pro 42 s ergeben gut 38 mAh. Dazu
+  kommen 68 kurze Blicke auf die Anwesenheit à rund 5 s (8 mAh) und angenommen 10 zusätzliche Refreshs (11 mAh). Bei
+  angenommenen 1500 mAh nutzbarer Kapazität sind das rund 26 Tage, ohne Anwesenheit 39.
 - **Gemessener Kaltstart** vom 28.11.2026 ([vollständiges Log](docs/logs/geraet_aufwachen.log)):
 
 ```text
@@ -232,7 +270,8 @@ Version; den Rückfall merkt es sich im NVS, das auch einen Absturz-Neustart üb
    kopieren. In der dortigen `.env` den Hostnamen `OTA_HOST` ohne Protokoll, den Teamnamen `CF_TEAM` ohne
    `.cloudflareaccess.com` und den AUD-Tag `CF_AUD` der Dashboard-App eintragen. Die App eines anderen
    Projekts auf demselben Host hat ihren eigenen AUD-Tag. Den Geräte-Token braucht der Server nicht.
-   `mkdir -p ~/docker-data/reterminal-ota/releases` ausführen und im Compose-Ordner
+   `mkdir -p ~/docker-data/reterminal-ota/releases` ausführen und im Compose-Ordner `touch ha_token.conf` (Inhalt siehe
+   [Wer ist zuhause](#wer-ist-zuhause)) und
    `docker compose up -d --build` starten. Der Benutzer mit UID 1000 braucht Lesezugriff auf die Releases.
 3. **`secrets.h`:** `OTA_URL`, `CF_ACCESS_CLIENT_ID` und `CF_ACCESS_CLIENT_SECRET` eintragen.
 4. **Einmal per USB flashen:** `tools/flash.sh`. Der erste Build legt die Schlüssel in `~/.config/reterminal-ota/` an.
@@ -302,7 +341,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | iCal-Parser gegen [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events), 105 Zeitfenster mit Serien, Ausnahmen und Sommerzeit | 737 Vergleiche, **0 Abweichungen** |
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Dithering und über 45 Bildschirmzustände | 171 Prüfungen, **0 Fehler** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Anwesenheit, Dithering und über 50 Bildschirmzustände | 191 Prüfungen, **0 Fehler** |
 | [`tests/test_ota.py`](tests/test_ota.py) und [`server/access.test.mjs`](server/access.test.mjs) | Testschlüssel, beschädigte Pakete, Versionskonflikte, Zugriff mit gültigem oder falschem JWT | lokal bestanden |
 | SRF-Fotos und OTA am 19.12.2026 | 24 Bilder aus der SRF-Auswahl mit dem Firmware-Kern gerendert, Update über Cloudflare installiert | 24 von 24 mit Foto, zweimal [`running srf-480`](docs/logs/geraet_updates.log#L72) vom Gerät |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |
@@ -358,7 +397,7 @@ Log ist harmlos.
 
 ```
 firmware/eink_dashboard/   Arduino-Sketch: config.h, secrets.example.h, net.cpp (Downloads), ota.cpp (Updates)
-  src/core/                portabler Kern: Layout, iCal, Wetter, News, NASA-Bild, Benzin, Lüft-Coach, Dithering, Fonts
+  src/core/                portabler Kern: Layout, iCal, Wetter, News, NASA-Bild, Benzin, Anwesenheit, Lüft-Coach, Dithering, Fonts
 host/                      Mac-Vorschau mit demselben Kern, Demo-Daten
 server/                    Update-Server (Docker Compose, nginx, JWT-Prüfung und Release-Empfang)
 tests/                     Kalender- und Kern-Tests

@@ -2,6 +2,7 @@
 //
 // Cycle: wake -> Wi-Fi -> NTP -> update check (ota.cpp) -> download (HTTPS, certificate-checked) -> render ->
 // full refresh -> deep sleep until the next :00/:30 (night pause 23-06, one refresh at 00:00).
+// In between it wakes shortly to see who is home and redraws only if that changed.
 // Every refresh shows a new SRF story: the best-ranked top story not shown yet.
 // Buttons wake the device: right/middle = next story + refresh, left = SRF story <-> NASA picture of the day.
 //
@@ -33,6 +34,7 @@
 #include "src/core/canvas.h"
 #include "src/core/dither.h"
 #include "src/core/fuel.h"
+#include "src/core/home.h"
 #include "src/core/ics.h"
 #include "src/core/image.h"
 #include "src/core/layout.h"
@@ -48,6 +50,11 @@ static const int KEY_RIGHT = 3, KEY_MIDDLE = 4, KEY_LEFT = 5;
 static const int LED_PIN = 6;  // active low
 static const int I2C_SDA = 19, I2C_SCL = 20;
 static const int BAT_ADC = 1, BAT_EN = 21;
+
+#ifndef HOME_PEOPLE
+#define HOME_PEOPLE {}
+#endif
+static const std::vector<Person> PEOPLE = HOME_PEOPLE;  // in secrets.h: who is home
 
 // ---------------------------------------------------------------- state kept across deep sleep
 // stories shown so far (ids, oldest first) and how far the left button went back in them
@@ -78,6 +85,9 @@ RTC_DATA_ATTR time_t g_airPauseUntil = 0;
 RTC_DATA_ATTR uint32_t g_rhT[RH_HISTORY];
 RTC_DATA_ATTR uint8_t g_rhV[RH_HISTORY];
 RTC_DATA_ATTR int g_rhN = 0;
+// who is home as shown on the panel, and whether the next timer wake-up only looks for a change
+RTC_DATA_ATTR char g_home[16] = "";
+RTC_DATA_ATTR bool g_homeCheck = false;
 RTC_DATA_ATTR float g_fuelAvg = NAN;  // Swiss average, date of TCS's row, when it was fetched
 RTC_DATA_ATTR time_t g_fuelAvgDate = 0, g_fuelAvgAt = 0;
 // which firmware wrote the values above: after an update that was rolled back, the old firmware wakes
@@ -99,6 +109,8 @@ static void resetRtcState() {
   g_airShows = 0;
   g_airPauseUntil = 0;
   g_rhN = 0;
+  g_home[0] = 0;
+  g_homeCheck = false;
   otaResetState();
   g_rtcLayout = RTC_LAYOUT;
 }
@@ -257,6 +269,16 @@ static void sleepFor(uint64_t seconds) {
   esp_deep_sleep_start();
 }
 
+// The next full refresh, or before that (not at night) a short look at who is home.
+static void sleepUntilNext() {
+  const time_t now = time(nullptr), full = nextWake(now);
+  const time_t look = (now / (HOME_CHECK_MINUTES * 60) + 1) * (HOME_CHECK_MINUTES * 60) + 20;
+  struct tm lt;
+  localtime_r(&look, &lt);
+  g_homeCheck = !PEOPLE.empty() && look < full && lt.tm_hour >= NIGHT_TO_HOUR && lt.tm_hour < NIGHT_FROM_HOUR;
+  sleepFor((uint64_t)((g_homeCheck ? look : full) - now));
+}
+
 static void watchdogFired(void*) {  // never stay awake longer than ~3 minutes
   LOG("watchdog: still awake after 180 s, sleeping %d min\n", RETRY_MINUTES);
   g_quietS += RETRY_MINUTES * 60;
@@ -406,6 +428,8 @@ void setup() {
   esp_timer_start_once(wd, 180ULL * 1000000ULL);
 
   uint32_t cause = esp_sleep_get_wakeup_causes();
+  const bool homeCheck = g_homeCheck && (cause & BIT(ESP_SLEEP_WAKEUP_TIMER));
+  g_homeCheck = false;  // whatever happens now, the next wake-up is a full one unless planned again
   int move = NEWS_NEXT, key = -1;
   bool pause = false;    // a button held for LONG_PRESS_MS
   bool dismiss = false;  // the right button while the ventilation coach was on the panel
@@ -472,6 +496,17 @@ void setup() {
 
   bool online = connectWifi();
   bool timeOk = online ? syncTime() : time(nullptr) > 1735689600;
+  std::string home(PEOPLE.size(), '?');
+  if (online && !PEOPLE.empty()) {
+    Buf b;
+    uint32_t t0 = millis();
+    if (otaServerGet("presence", b, 4096)) home = home::parse((const char*)b.data, b.len, PEOPLE.size());
+    LOG("  home: %s in %u ms\n", home.c_str(), (unsigned)(millis() - t0));
+  }
+  if (homeCheck) {  // between two refreshes: only a real change is worth a redraw, with the same story
+    if (home == g_home || home.find_first_not_of('?') == std::string::npos) sleepUntilNext();
+    move = NEWS_STAY;
+  }
   if (online) g_failures = 0;
   else g_failures++;
   // without a clock (after a power loss: no NTP answer) nothing can be shown; without Wi-Fi the
@@ -506,6 +541,8 @@ void setup() {
 
   m.now = time(nullptr);
   const uint32_t nowMs = millis();
+  m.people = PEOPLE;
+  for (size_t i = 0; i < home.size(); i++) m.people[i].state = home[i];
 
   // indoor humidity history for the coach (kept across deep sleep): the earlier values, then this one
   for (int i = 0; i < g_rhN; i++) m.rhHistory.push_back({(time_t)g_rhT[i], (float)g_rhV[i]});
@@ -550,7 +587,7 @@ void setup() {
     bool active = m.air.kind != AirAdvice::NONE;
     if (!active) { g_airShows = 0; g_airPauseUntil = 0; }
     m.airOverlay = active && !m.air.tail && m.now >= g_airPauseUntil;  // only the small hint in the tail
-    if (m.airOverlay && ++g_airShows >= 2) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
+    if (m.airOverlay && !homeCheck && ++g_airShows >= 2) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
     g_airKind = m.air.kind;
     if (active)
       LOG("  air: %s%s, in %.1f C %.0f %% (%.1f g), out %.1f C %.0f %% (%.1f g), wall %.1f C %.0f %%, %s\n",
@@ -632,6 +669,7 @@ void setup() {
   LOG("rendered in %u ms\n", (unsigned)(millis() - t0));
   const bool shown = showOnPanel(px);
   g_airOnScreen = shown && m.airOverlay;
+  if (shown) strlcpy(g_home, home.c_str(), sizeof g_home);
   snprintf(g_lastFrame, sizeof g_lastFrame, "%s-%d", !shown ? "panel-error" : m.airOverlay ? "overlay" :
            m.apodMode ? "apod" : "srf", pictureWidth);
   free(px);
@@ -641,8 +679,7 @@ void setup() {
   else if (otaPendingVerify()) LOG("ota: new firmware not confirmed (server or panel failed)\n");
 
   esp_timer_stop(wd);
-  time_t now = time(nullptr);
-  sleepFor((uint64_t)(nextWake(now) - now));
+  sleepUntilNext();
 }
 
 void loop() {}

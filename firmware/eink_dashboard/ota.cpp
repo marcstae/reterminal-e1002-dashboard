@@ -76,6 +76,17 @@ void otaConfirm() {
   nvsPut("tried", 0);
 }
 
+static String serverUrl(const String& file) {
+  return String(OTA_URL) + (String(OTA_URL).endsWith("/") ? "" : "/") + file;
+}
+
+bool otaServerGet(const char* file, Buf& out, size_t maxBytes) {
+  if (strncmp(OTA_URL, "https://", 8) != 0) return false;
+  const HttpHeader auth[] = {{"CF-Access-Client-Id", CF_ACCESS_CLIENT_ID},
+                             {"CF-Access-Client-Secret", CF_ACCESS_CLIENT_SECRET}};
+  return httpGet(serverUrl(file), out, maxBytes, auth, strlen(CF_ACCESS_CLIENT_ID) ? 2 : 0);
+}
+
 #ifndef OTA_AES_KEY_BYTES
 OtaResult otaCheckAndInstall(int, const char*) { return OTA_OFF; }
 #else
@@ -239,12 +250,11 @@ OtaResult otaCheckAndInstall(int batteryPct, const char* lastFrame) {
                              {"CF-Access-Client-Id", CF_ACCESS_CLIENT_ID},
                              {"CF-Access-Client-Secret", CF_ACCESS_CLIENT_SECRET}};
   const size_t nAuth = strlen(CF_ACCESS_CLIENT_ID) ? 3 : 1;
-  const String base = String(OTA_URL).endsWith("/") ? String(OTA_URL) : String(OTA_URL) + "/";
 
   uint32_t t0 = millis();
   Buf b;
   Manifest m;
-  bool ok = httpGet(base + "manifest.bin", b, 4096, auth, nAuth) && parseManifest(b, m);
+  bool ok = httpGet(serverUrl("manifest.bin"), b, 4096, auth, nAuth) && parseManifest(b, m);
   b.clear();
   if (!ok) {
     LOG("ota: no valid manifest (%u ms)\n", (unsigned)(millis() - t0));
@@ -273,7 +283,7 @@ OtaResult otaCheckAndInstall(int batteryPct, const char* lastFrame) {
   bool installed = false;
   {
     std::unique_ptr<OtaSink> sink(new OtaSink(m));  // 4 KB buffer: on the heap, not the loop task's stack
-    installed = sink->begin() && httpStream(base + m.file, *sink, auth, nAuth) && sink->finish();
+    installed = sink->begin() && httpStream(serverUrl(m.file), *sink, auth, nAuth) && sink->finish();
   }
   if (!installed) {
     if (s_failVersion != m.version) { s_failVersion = m.version; s_failCount = 0; }

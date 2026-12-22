@@ -1,6 +1,7 @@
 #include "layout.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <algorithm>
 #include <functional>
 #include <string>
@@ -18,7 +19,7 @@ namespace {
 //   date | weather now          | SRF story (photo, kicker, title, lead)
 //   next 24 hours               |
 //   agenda          | next days | fuel (green / red: does the trip pay off?)
-//   status line on black: indoor climate, data state, battery, time of the update
+//   status line on black: indoor climate, who is home, data state, battery, time of the update
 const int M = 8, G = 8;                  // outer margin, gutter
 const int R_TILE = 10;                   // tile corner radius
 const int ROW1_Y = M, ROW1_H = 124;      // date, weather now
@@ -887,10 +888,95 @@ void drawFuelTile(Canvas& c, const Model& m) {
   }
 }
 
-// status line on black: indoor climate left; data state, battery and time of the update right
-// Status line on black: indoor climate left; hints, battery and time of the update right; in the
-// middle the daylight band - 24 hours with the day in yellow, the night in blue and a white "now"
-// mark - and the day length with its change until tomorrow.
+// Heads for "who is home" as pixel art, 19 px high: # hair, eyes, mouth, . skin, o white rim (keeps the black
+// hair visible on green and on black). Drawn for this size; scaled down, emoji blur in six colours.
+const char* const HEAD_SHORT[] = {
+    "       oooooo      ",
+    "     oo######oo    ",
+    "    o##########o   ",
+    "   o############o  ",
+    "  o##############o ",
+    " o###############o ",
+    " o#########...###o ",
+    " o######.......##o ",
+    " o#.............#o ",
+    "o.....##...##.....o",
+    "o.....##...##.....o",
+    "o.....##...##.....o",
+    " o...............o ",
+    " o....#.....#....o ",
+    "  o....#####....o  ",
+    "   o...........o   ",
+    "    o.........o    ",
+    "     oo.....oo     ",
+    "       ooooo       ",
+    nullptr};
+const char* const HEAD_LONG[] = {
+    "       ooooooo       ",
+    "     oo#######oo     ",
+    "    o###########o    ",
+    "   o#############o   ",
+    "  o###############o  ",
+    " o#########..######o ",
+    " o#######......####o ",
+    " o###...........###o ",
+    " o##...##...##...##o ",
+    " o##...##...##...##o ",
+    " o##...##...##...##o ",
+    " o##.............##o ",
+    "o###...#.....#...###o",
+    "o####...#####...####o",
+    "o#####.........#####o",
+    "o######.......######o",
+    "o######ooooooo######o",
+    " o####o       o####o ",
+    "  oooo         oooo  ",
+    nullptr};
+
+// in colour (home) or black and white (away, unknown); (x, y) = bottom left of a 21 px wide box
+void drawHead(Canvas& c, int x, int y, bool longHair, bool colour) {
+  const char* const* rows = longHair ? HEAD_LONG : HEAD_SHORT;
+  int h = 0;
+  while (rows[h]) h++;
+  x += (21 - (int)strlen(rows[0])) / 2;
+  for (int j = 0; j < h; j++)
+    for (int i = 0; rows[j][i]; i++) {
+      const char p = rows[j][i];
+      if (p != ' ') c.pixel(x + i, y - h + 1 + j, p == '#' ? C_BLACK : p == '.' && colour ? C_YELLOW : C_WHITE);
+    }
+}
+
+// Who is home, between x = a and b of the status line: a green tile and a head in colour = home, only
+// an outline and no colour = away, the same with "?" = unknown. Little room: smaller type, then no heads.
+void drawPeople(Canvas& c, const std::vector<Person>& people, int a, int b) {
+  static const struct { const uint8_t *home, *away; int head, pad; } LOOK[] = {
+      {F_TEXT_B, F_TEXT, 27, 8}, {F_SMALL_B, F_SMALL, 25, 5}, {F_SMALL_B, F_SMALL, 0, 6}};
+  const int n = (int)people.size();
+  auto label = [](const Person& p) { return p.state == '?' ? p.name + " ?" : p.name; };
+  for (auto& l : LOOK) {
+    int w = 0;  // all tiles as wide as the widest, whoever is home
+    for (auto& p : people) w = std::max(w, std::max(text::width(l.home, p.name), text::width(l.away, label(p))));
+    w += l.head + 2 * l.pad;
+    const int all = n * w + (n - 1) * G;
+    if (all > b - a) continue;  // shortcut: nothing at all if even the last look is too wide; 4 names of 6 letters fit
+    int x = a + (b - a - all) / 2;
+    for (auto& p : people) {
+      const bool home = p.state == 'h';
+      const uint8_t* f = home ? l.home : l.away;
+      if (home) c.fillRoundRect(x, STATUS_Y - 17, w, 23, 7, C_GREEN);
+      else c.roundRect(x, STATUS_Y - 17, w, 23, 7, C_WHITE);
+      // centred as if home, so that the head does not jump when someone leaves
+      int tx = x + (w - l.head - (p.state == '?' ? text::width(f, label(p)) : text::width(l.home, p.name))) / 2;
+      if (l.head) drawHead(c, tx, STATUS_Y + 3, p.figure == 'w', home);
+      text::draw(c, f, tx + l.head, STATUS_Y, label(p), C_WHITE);
+      x += w + G;
+    }
+    return;
+  }
+}
+
+// Status line on black: indoor climate left; hints, battery and time of the update right; who is
+// home in the middle.
 void drawStatusLine(Canvas& c, const Model& m) {
   const int y = STATUS_Y;
   int left = M + 4;
@@ -913,35 +999,7 @@ void drawStatusLine(Canvas& c, const Model& m) {
   }
   if (!m.status.empty()) pill(m.status, C_RED);
   if (m.air.kind != AirAdvice::NONE && !m.airOverlay) pill("L\xC3\xBC" "ften", m.air.urgent ? C_RED : C_BLUE);
-
-  // daylight band
-  const Weather& w = m.weather;
-  if (!w.ok || w.days.empty() || !w.days[0].sunrise || !w.days[0].sunset) return;
-  const WeatherDay& d = w.days[0];
-  int len = (int)(d.sunset - d.sunrise);
-  std::string info = fmt("%.0f", (double)(len / 3600)) + " h " + fmt("%02.0f", (double)(len % 3600 / 60)) + " min Tageslicht";
-  if (w.days.size() > 1 && w.days[1].sunrise && w.days[1].sunset) {
-    int diff = (int)lroundf(((w.days[1].sunset - w.days[1].sunrise) - len) / 60.0f);
-    info += diff > 0 ? ", morgen +" + std::to_string(diff) + " Min." : diff < 0 ? ", morgen " + std::to_string(diff) + " Min."
-                                                                  : ", morgen gleich";
-  }
-  int a = left + 24, b = x - 24;
-  int iw = text::width(F_SMALL, info);
-  int barW = std::min(240, b - a - iw - 12);
-  if (barW < 80) { info.clear(); iw = 0; barW = std::min(240, b - a); }  // narrow: the band alone
-  if (barW < 60) return;
-  int bx = a + (b - a - barW - (iw ? iw + 12 : 0)) / 2;
-  const time_t mid = tu::localMidnight(tu::localDay(m.now));
-  auto px = [&](time_t t) { return bx + (int)lroundf((float)(t - mid) / 86400.0f * barW); };
-  const int by = y - 8, bh = 8;
-  c.fillRoundRect(bx, by, barW, bh, 4, C_BLUE);                           // night
-  int sx0 = std::max(bx, px(d.sunrise)), sx1 = std::min(bx + barW, px(d.sunset));
-  if (sx1 > sx0) c.fillRect(sx0, by, sx1 - sx0, bh, C_YELLOW);           // day
-  int nx = std::max(bx, std::min(bx + barW - 1, px(m.now)));              // now
-  c.fillRect(nx - 1, by - 4, 3, bh + 8, C_WHITE);
-  float tri[] = {nx - 4.0f, by - 7.0f, nx + 5.0f, by - 7.0f, nx + 0.5f, by - 2.0f};
-  c.fillPolygon(tri, 3, C_WHITE);
-  if (iw) text::draw(c, F_SMALL, bx + barW + 12, y, info, C_WHITE);
+  if (!m.people.empty()) drawPeople(c, m.people, left + 24, x - 24);
 }
 
 // open window with air flowing in, drawn in `ink`, about 150 x 150 px from (x, y)
