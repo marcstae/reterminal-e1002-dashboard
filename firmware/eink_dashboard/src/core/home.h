@@ -6,10 +6,12 @@
 
 namespace home {
 
-// The `n` letters; all '?' if the answer is not usable (never "away" by mistake).
+// The `n` letters and one more for the guest (attribute "gast"); all '?' if the answer is not usable
+// (never "away" by mistake).
 std::string parse(const char* json, size_t len, size_t n);
 
-// Everyone is home now and someone was away before (not: was unknown, as after a restart of Home Assistant).
-bool allArrived(const std::string& before, const std::string& now);
+// All `n` are home now, and one of them or the guest has just come: was away before (not: was unknown, as
+// after a restart of Home Assistant).
+bool allArrived(const std::string& before, const std::string& now, size_t n);
 
 }  // namespace home

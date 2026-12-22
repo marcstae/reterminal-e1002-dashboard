@@ -243,15 +243,21 @@ static void testAir() {
 // ------------------------------------------------------------------ who is home
 static void testHome() {
   auto p = [](const std::string& s) { return home::parse(s.data(), s.size(), 4); };
-  CHECK(p("{\"entity_id\":\"sensor.x\",\"state\":\"hha?\",\"attributes\":{}}") == "hha?", "states");
+  CHECK(p("{\"entity_id\":\"sensor.x\",\"state\":\"hha?\",\"attributes\":{}}") == "hha??", "states, no guest set up");
+  CHECK(p("{\"state\":\"hhhh\",\"attributes\":{\"gast\":\"h\"}}") == "hhhhh", "guest is here");
+  CHECK(p("{\"state\":\"hhhh\",\"attributes\":{\"gast\":\"a\"}}") == "hhhha", "guest is away");
+  CHECK(p("{\"state\":\"hhhh\",\"attributes\":{\"gast\":\"home\"}}") == "hhhh?", "unusable guest");
   // anything else is unknown, never "away"
   for (const char* s : {"", "<html>502</html>", "{\"message\":\"Entity not found.\"}", "{\"state\":\"unavailable\"}",
                         "{\"state\":\"home\"}", "{\"state\":\"hha\"}", "{\"state\":\"hhaah\"}", "{\"state\":null}", "{\"state\":\"hh"})
-    CHECK(p(s) == "????", "unusable answer: %s", s);
-  CHECK(home::allArrived("hhha", "hhhh") && home::allArrived("aaaa", "hhhh"), "the last one came home");
-  for (auto& s : std::vector<std::pair<std::string, std::string>>{
-           {"hhhh", "hhhh"}, {"????", "hhhh"}, {"", "hhhh"}, {"aaaa", "hhha"}, {"hhha", "hhh?"}, {"hhhh", "hhha"}, {"", ""}})
-    CHECK(!home::allArrived(s.first, s.second), "no party: %s -> %s", s.first.c_str(), s.second.c_str());
+    CHECK(p(s) == "?????", "unusable answer: %s", s);
+  using Pairs = std::vector<std::pair<std::string, std::string>>;  // four people and the guest
+  for (auto& s : Pairs{{"hhhaa", "hhhha"}, {"aaaa?", "hhhh?"}, {"hhhah", "hhhhh"}, {"hhhha", "hhhhh"}, {"hhhaa", "hhhhh"}, {"hhhah", "hhhha"}})
+    CHECK(home::allArrived(s.first, s.second, 4), "party: %s -> %s", s.first.c_str(), s.second.c_str());
+  for (auto& s : Pairs{{"hhhhh", "hhhhh"}, {"?????", "hhhhh"}, {"hhhh?", "hhhhh"}, {"", "hhhhh"}, {"aaaaa", "hhhah"}, {"hhhaa", "hhh?h"},
+                       {"hhhhh", "hhhha"}, {"hhhha", "hhhha"}, {"hhhha", "hhhh?"}, {"hhhhh", "hhhah"}, {"", ""}})
+    CHECK(!home::allArrived(s.first, s.second, 4), "no party: %s -> %s", s.first.c_str(), s.second.c_str());
+  CHECK(!home::allArrived("a", "h", 0), "no people set up: no party for a guest alone");
 }
 
 // ------------------------------------------------------------------ layout under many models
@@ -548,8 +554,13 @@ static void testLayout(const char* dir) {
   const std::vector<uint8_t> party = g_px;
   x.status = "Daten alt"; x.batteryPct = 4; render("party", x, dir);
   CHECK(party == g_px, "party: the whole panel, no status line");
+  x.guest = {"Emil", 'm', 'a'}; render("party", x, dir);
+  CHECK(party == g_px, "guest away: the usual party");
+  x.guest.state = 'h'; render("party_bonus", x, dir);
+  CHECK(party != g_px, "guest is here: bonus level");
   x.people.resize(1); x.people[0].name = std::string(60, 'W'); render("party_one", x, dir);
-  x.people.assign(15, {"Miriam", 'w', 'h'}); render("party_many", x, dir);
+  x.guest.name = std::string(60, 'W'); render("party_one_bonus", x, dir);
+  x.people.assign(14, {"Miriam", 'w', 'h'}); render("party_many", x, dir);
   x.people.clear(); CHECK(greens(x) == 0, "not set up: nothing drawn");
   {  // a full status line: data old, battery low and the coach hint - the people still fit
     Model y = base(now);

@@ -1149,20 +1149,36 @@ void drawAirOverlay(Canvas& c, const Model& m) {
   }
 }
 
-// Everyone is home: bunting, confetti and big heads with party hats on the whole panel.
+// Everyone is home: bunting, confetti and big heads with party hats on the whole panel. With the guest: bonus
+// level, rays and the guest in the middle with a crown.
 void drawParty(Canvas& c, const Model& m) {
   static const uint8_t COL[] = {C_RED, C_YELLOW, C_GREEN, C_WHITE, C_BLUE};
   static const struct { uint8_t cone, mix, stripes, pompom; } HAT[] = {  // the last one purple: neither yellow nor white, on request
       {C_RED, C_RED, C_WHITE, C_YELLOW}, {C_GREEN, C_GREEN, C_BLUE, C_WHITE},
       {C_BLUE, C_BLUE, C_WHITE, C_RED}, {C_RED, C_BLUE, C_RED, C_RED}};
-  const int n = (int)m.people.size(), W = 800 / n, K = std::min(7, W / 26);
+  const bool bonus = m.guest.state == 'h' && !m.guest.name.empty();
+  const int n = (int)m.people.size() + bonus, mid = n / 2, W = 800 / n, K = std::min(7, W / 26);
+  const std::string title = bonus ? "BONUSLEVEL!" : "PARTY!";
+  const int tw = text::width(F_BIG, title), TX = 400 - tw / 2;
   c.fill(C_BLACK);
+  if (bonus) {
+    const float X = W * mid + W / 2.f, Y = 330, PI2 = 6.2831853f;
+    for (int i = 0; i < 14; i++) {
+      const float a = PI2 * i / 14, b = a + PI2 / 28;
+      const float ray[] = {X, Y, X + 700 * cosf(a), Y + 700 * sinf(a), X + 700 * cosf(b), Y + 700 * sinf(b)};
+      c.fillPolygon(ray, 3, C_BLUE);
+    }
+    for (int y = 0; y < 480; y++)  // darker, so that blue hats and flags stand out
+      for (int x = y & 1; x < 800; x += 2) c.pixel(x, y, C_BLACK);
+    c.fillRoundRect(TX - 20, 66, tw + 40, 118, 14, C_BLACK);
+    c.roundRect(TX - 20, 66, tw + 40, 118, 14, C_WHITE, 3);
+  }
   uint32_t seed = 7;
   auto rnd = [&](int k) { seed = seed * 1103515245u + 12345u; return (int)((seed >> 16) % k); };
   for (int i = 0; i < 450; i++) {  // confetti, not behind the headline and the faces
     const int x = rnd(800), y = 60 + rnd(420), a = rnd(9) - 4, b = rnd(9) - 4;
     const uint8_t col = COL[rnd(5)];
-    if ((x > 280 && x < 520 && y < 186) || (y > 431 - 19 * K && abs(x % W - W / 2) < 12 * K)) continue;
+    if ((abs(x - 400) < tw / 2 + 24 && y < 190) || (y > 431 - 19 * K && abs(x % W - W / 2) < 12 * K)) continue;
     if (i % 3) c.thickLine(x, y, x + a, y + b, 5, col);
     else c.fillCircle(x, y, 3.5f, col);
   }
@@ -1173,16 +1189,30 @@ void drawParty(Canvas& c, const Model& m) {
     const float flag[] = {x + 4, y0, x + 36, y1, x + 20, (y0 + y1) / 2 + 30};
     c.fillPolygon(flag, 3, COL[i % 5]);
   }
-  const std::string title = "PARTY!";
-  int x = 400 - text::width(F_BIG, title) / 2;
+  int x = TX;
   for (size_t i = 0; i < title.size(); i++) x += text::draw(c, F_BIG, x, 138, title.substr(i, 1), COL[i % 4]);
-  text::drawCenter(c, F_HEAD, 400, 172, "Alle sind zuhause", C_WHITE);
+  text::drawCenter(c, F_HEAD, 400, 172, bonus ? m.guest.name + " ist auch da" : "Alle sind zuhause", C_WHITE);
   for (int i = 0; i < n; i++) {
-    const Person& p = m.people[i];
-    const auto& hat = HAT[i % 4];
+    const bool guest = bonus && i == mid;
+    const int k = bonus && i > mid ? i - 1 : i;  // everyone keeps the same hat in the bonus level
+    const Person& p = guest ? m.guest : m.people[k];
+    const auto& hat = HAT[k % 4];
     const int cx = W * i + W / 2, bottom = 438, top = bottom - 19 * K;
     drawHead(c, cx - 21 * K / 2, bottom, p.figure == 'w', true, K);
     const float hw = 5.5f * K, hy = top + 3.5f * K, tip = hy - 13 * K;  // hat: cone with stripes and a pompom
+    const int nw = text::width(F_HEAD, p.name);
+    c.fillRoundRect(cx - nw / 2 - 10, 445, nw + 20, 27, 8, guest ? C_RED : C_GREEN);
+    text::drawCenter(c, F_HEAD, cx, 466, p.name, C_WHITE);
+    if (guest) {
+      const float crown[] = {cx - hw, hy, cx + hw, hy, cx + hw * 1.2f, hy - 8 * K, cx + hw / 2, hy - 4 * K,
+                             (float)cx, hy - 10 * K, cx - hw / 2, hy - 4 * K, cx - hw * 1.2f, hy - 8 * K};
+      c.fillPolygon(crown, 7, C_YELLOW);
+      for (int j = -1; j <= 1; j++) {
+        c.fillCircle(cx + j * hw * 1.2f, hy - (j ? 8 : 10) * K, K, C_RED);
+        c.fillCircle(cx + j * hw * 0.6f, hy - 1.8f * K, 0.8f * K, j ? C_BLUE : C_RED);
+      }
+      continue;
+    }
     for (int y = (int)tip; y <= (int)hy; y++) {  // two colours as a checkerboard: purple from red and blue
       const int r = std::max(0, (int)(hw * (y - tip) / (hy - tip)));
       for (int x = cx - r; x <= cx + r; x++) c.pixel(x, y, (x + y) & 1 ? hat.cone : hat.mix);
@@ -1190,9 +1220,6 @@ void drawParty(Canvas& c, const Model& m) {
     for (float t : {0.25f, 0.6f})
       c.thickLine(cx - hw * (1 - t), hy - 13 * K * t, cx + hw * (1 - t), hy - 13 * K * t, K * 0.9f, hat.stripes);
     c.fillCircle(cx, tip, 1.8f * K, hat.pompom);
-    const int tw = text::width(F_HEAD, p.name);
-    c.fillRoundRect(cx - tw / 2 - 10, 445, tw + 20, 27, 8, C_GREEN);
-    text::drawCenter(c, F_HEAD, cx, 466, p.name, C_WHITE);
   }
 }
 

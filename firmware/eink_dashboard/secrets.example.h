@@ -14,3 +14,5 @@
 // Who is home, in the status line (optional, see README "Wer ist zuhause"): name and figure
 // ('m' or 'w'), in the order of the letters in Home Assistant's sensor. Without it the line stays empty.
 // #define HOME_PEOPLE {{"Anna", 'w'}, {"Ben", 'm'}}
+// A guest who turns the party into the bonus level (optional; the sensor's attribute "gast"):
+// #define HOME_GUEST {"Emil", 'm'}

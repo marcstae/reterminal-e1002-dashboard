@@ -120,6 +120,9 @@ nur neu, wenn jemand gekommen oder gegangen ist, und behält dabei die SRF-Meldu
 **Party:** Kommt die letzte Person nach Hause, feiert das ganze Display mit Girlande, Konfetti und Partyhüten, bis zur nächsten
 vollen Aktualisierung (höchstens eine halbe Stunde, kurz vor 23 Uhr bis Mitternacht) oder bis zu einem Tastendruck.
 
+**Bonuslevel:** Ist dann auch noch ein bestimmter Gast da, steht er mit Krone in der Mitte. Er kann auch später dazukommen.
+In der Statuszeile erscheint er nicht.
+
 <details>
 <summary><b>Einrichtung mit Home Assistant</b></summary>
 
@@ -137,10 +140,12 @@ liest dort genau einen Sensor. So liegt kein Home-Assistant-Token im Gerät, und
              {% for e in ['device_tracker.anna', 'device_tracker.ben'] -%}
              {{ 'h' if states(e) == 'home' else 'a' if states(e) == 'not_home' else '?' }}
              {%- endfor %}
+           attributes:  # nur für das Bonuslevel
+             gast: "{% set s = states('device_tracker.emil') %}{{ 'h' if s == 'home' else 'a' if s == 'not_home' else '?' }}"
    ```
 2. **Token** eines eigenen Benutzers der Gruppe `system-read-only` in `ha_token.conf` neben der `compose.yaml` (`chmod 600`):
    `proxy_set_header Authorization "Bearer …";`. Ohne Home Assistant muss die Datei leer vorhanden sein.
-3. **`HOME_PEOPLE`** in `secrets.h` eintragen und die Firmware veröffentlichen.
+3. **`HOME_PEOPLE`** und für das Bonuslevel `HOME_GUEST` in `secrets.h` eintragen und die Firmware veröffentlichen.
 
 UniFi gilt als «weg», wer 5 Minuten nicht gesehen wurde. iPhones brauchen für das eigene WLAN eine feste private Adresse
 («Fest» oder «Aus»). Bei «Rotierend» wechselt sie alle zwei Wochen, und der Tracker findet das Gerät nicht mehr.
@@ -344,7 +349,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | iCal-Parser gegen [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events), 105 Zeitfenster mit Serien, Ausnahmen und Sommerzeit | 737 Vergleiche, **0 Abweichungen** |
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Anwesenheit, Dithering und über 50 Bildschirmzustände | 204 Prüfungen, **0 Fehler** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Anwesenheit, Dithering und über 50 Bildschirmzustände | 222 Prüfungen, **0 Fehler** |
 | [`tests/test_ota.py`](tests/test_ota.py) und [`server/access.test.mjs`](server/access.test.mjs) | Testschlüssel, beschädigte Pakete, Versionskonflikte, Zugriff mit gültigem oder falschem JWT | lokal bestanden |
 | SRF-Fotos und OTA am 19.12.2026 | 24 Bilder aus der SRF-Auswahl mit dem Firmware-Kern gerendert, Update über Cloudflare installiert | 24 von 24 mit Foto, zweimal [`running srf-480`](docs/logs/geraet_updates.log#L72) vom Gerät |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |

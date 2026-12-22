@@ -173,6 +173,7 @@ int main(int argc, char** argv) {
   m.people = {{"Anna", 'w', 'h'}, {"Ben", 'm', 'h'}, {"Clara", 'w', 'a'}, {"David", 'm', 'h'}};  // made up
   m.party = getenv("PARTY") != nullptr;  // PARTY=1: everyone just got home
   if (m.party) for (auto& p : m.people) p.state = 'h';
+  m.guest = {"Emil", 'm', getenv("BONUS") ? 'h' : 'a'};  // PARTY=1 BONUS=1: the guest is here, too
   // ventilation coach; scenarios: INDOOR="21.5,60" OUTDOOR="2,85" (temperature, humidity),
   // AIR_HINT=1 shows the small hint instead of the big overlay
   if (const char* s = getenv("INDOOR")) sscanf(s, "%f,%f", &m.indoorTemp, &m.indoorHum);

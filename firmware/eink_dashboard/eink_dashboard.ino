@@ -55,6 +55,10 @@ static const int BAT_ADC = 1, BAT_EN = 21;
 #define HOME_PEOPLE {}
 #endif
 static const std::vector<Person> PEOPLE = HOME_PEOPLE;  // in secrets.h: who is home
+#ifndef HOME_GUEST
+#define HOME_GUEST {}
+#endif
+static const Person GUEST = HOME_GUEST;  // in secrets.h: bonus level of the party
 
 // ---------------------------------------------------------------- state kept across deep sleep
 // stories shown so far (ids, oldest first) and how far the left button went back in them
@@ -496,15 +500,19 @@ void setup() {
 
   bool online = connectWifi();
   bool timeOk = online ? syncTime() : time(nullptr) > 1735689600;
-  std::string home(PEOPLE.size(), '?');
+  const size_t people = PEOPLE.size();
+  std::string home(people + 1, '?');  // the last letter is the guest
   if (online && !PEOPLE.empty()) {
     Buf b;
     uint32_t t0 = millis();
-    if (otaServerGet("presence", b, 4096)) home = home::parse((const char*)b.data, b.len, PEOPLE.size());
+    if (otaServerGet("presence", b, 4096)) home = home::parse((const char*)b.data, b.len, people);
     LOG("  home: %s in %u ms\n", home.c_str(), (unsigned)(millis() - t0));
   }
+  const bool party = home::allArrived(g_home, home, people);
   if (homeCheck) {  // between two refreshes: only a real change is worth a redraw, with the same story
-    if (home == g_home || home.find_first_not_of('?') == std::string::npos) sleepUntilNext();
+    const std::string seen = home.substr(0, people);  // the guest alone changes nothing on the dashboard
+    if (!party && (seen == std::string(g_home).substr(0, people) || seen.find_first_not_of('?') == std::string::npos))
+      sleepUntilNext();
     move = NEWS_STAY;
   }
   if (online) g_failures = 0;
@@ -542,9 +550,11 @@ void setup() {
   m.now = time(nullptr);
   const uint32_t nowMs = millis();
   m.people = PEOPLE;
-  for (size_t i = 0; i < home.size(); i++) m.people[i].state = home[i];
-  m.party = home::allArrived(g_home, home);  // until the next refresh
-  if (m.party) move = NEWS_STAY;             // covers the dashboard: no story is used up unseen
+  for (size_t i = 0; i < people; i++) m.people[i].state = home[i];
+  m.guest = GUEST;
+  m.guest.state = home[people];
+  m.party = party;                // until the next refresh
+  if (m.party) move = NEWS_STAY;  // covers the dashboard: no story is used up unseen
 
   // indoor humidity history for the coach (kept across deep sleep): the earlier values, then this one
   for (int i = 0; i < g_rhN; i++) m.rhHistory.push_back({(time_t)g_rhT[i], (float)g_rhV[i]});
