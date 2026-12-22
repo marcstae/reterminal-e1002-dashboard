@@ -543,6 +543,8 @@ void setup() {
   const uint32_t nowMs = millis();
   m.people = PEOPLE;
   for (size_t i = 0; i < home.size(); i++) m.people[i].state = home[i];
+  m.party = home::allArrived(g_home, home);  // until the next refresh
+  if (m.party) move = NEWS_STAY;             // covers the dashboard: no story is used up unseen
 
   // indoor humidity history for the coach (kept across deep sleep): the earlier values, then this one
   for (int i = 0; i < g_rhN; i++) m.rhHistory.push_back({(time_t)g_rhT[i], (float)g_rhV[i]});
@@ -586,7 +588,7 @@ void setup() {
                         (AirAdvice::Kind)g_airKind, air::outdoorMean24(w, m.now));
     bool active = m.air.kind != AirAdvice::NONE;
     if (!active) { g_airShows = 0; g_airPauseUntil = 0; }
-    m.airOverlay = active && !m.air.tail && m.now >= g_airPauseUntil;  // only the small hint in the tail
+    m.airOverlay = active && !m.party && !m.air.tail && m.now >= g_airPauseUntil;  // only the small hint in the tail
     if (m.airOverlay && !homeCheck && ++g_airShows >= 2) { g_airShows = 0; g_airPauseUntil = m.now + AIR_PAUSE_HOURS * 3600; }
     g_airKind = m.air.kind;
     if (active)
@@ -670,7 +672,7 @@ void setup() {
   const bool shown = showOnPanel(px);
   g_airOnScreen = shown && m.airOverlay;
   if (shown) strlcpy(g_home, home.c_str(), sizeof g_home);
-  snprintf(g_lastFrame, sizeof g_lastFrame, "%s-%d", !shown ? "panel-error" : m.airOverlay ? "overlay" :
+  snprintf(g_lastFrame, sizeof g_lastFrame, "%s-%d", !shown ? "panel-error" : m.party ? "party" : m.airOverlay ? "overlay" :
            m.apodMode ? "apod" : "srf", pictureWidth);
   free(px);
   // a new firmware stays only once it has been online, reached the update server (so it can still be

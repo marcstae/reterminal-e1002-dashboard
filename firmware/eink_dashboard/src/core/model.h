@@ -103,6 +103,7 @@ struct Model {
   std::vector<std::pair<time_t, float>> rhHistory;  // indoor humidity of the last refreshes, oldest first
   bool airOverlay = false;  // show it big, over the dashboard
   std::vector<Person> people;  // who is home, for the status line; empty = not set up
+  bool party = false;       // everyone just got home: celebrate instead of the dashboard
   int batteryPct = -1;      // -1 = unknown
   bool usbPower = false;
   std::string status;       // short problem note for the footer, empty if all good

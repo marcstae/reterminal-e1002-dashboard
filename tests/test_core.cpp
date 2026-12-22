@@ -248,6 +248,10 @@ static void testHome() {
   for (const char* s : {"", "<html>502</html>", "{\"message\":\"Entity not found.\"}", "{\"state\":\"unavailable\"}",
                         "{\"state\":\"home\"}", "{\"state\":\"hha\"}", "{\"state\":\"hhaah\"}", "{\"state\":null}", "{\"state\":\"hh"})
     CHECK(p(s) == "????", "unusable answer: %s", s);
+  CHECK(home::allArrived("hhha", "hhhh") && home::allArrived("aaaa", "hhhh"), "the last one came home");
+  for (auto& s : std::vector<std::pair<std::string, std::string>>{
+           {"hhhh", "hhhh"}, {"????", "hhhh"}, {"", "hhhh"}, {"aaaa", "hhha"}, {"hhha", "hhh?"}, {"hhhh", "hhha"}, {"", ""}})
+    CHECK(!home::allArrived(s.first, s.second), "no party: %s -> %s", s.first.c_str(), s.second.c_str());
 }
 
 // ------------------------------------------------------------------ layout under many models
@@ -538,6 +542,14 @@ static void testLayout(const char* dir) {
   for (auto& p : x.people) p.state = '?'; CHECK(greens(x) == 0, "unknown: no green tile");
   x.people[0].state = 'h'; const int one = greens(x);
   CHECK(one > 1000 && all > 3 * one, "green tiles: one %d, all %d", one, all);
+  for (auto& p : x.people) p.state = 'h';
+  x.party = true;
+  render("party", x, dir);
+  const std::vector<uint8_t> party = g_px;
+  x.status = "Daten alt"; x.batteryPct = 4; render("party", x, dir);
+  CHECK(party == g_px, "party: the whole panel, no status line");
+  x.people.resize(1); x.people[0].name = std::string(60, 'W'); render("party_one", x, dir);
+  x.people.assign(15, {"Miriam", 'w', 'h'}); render("party_many", x, dir);
   x.people.clear(); CHECK(greens(x) == 0, "not set up: nothing drawn");
   {  // a full status line: data old, battery low and the coach hint - the people still fit
     Model y = base(now);

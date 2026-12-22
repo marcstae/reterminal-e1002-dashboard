@@ -117,6 +117,9 @@ weg, mit **«?»** ist es unbekannt, etwa während Home Assistant startet. Namen
 Zwischen zwei Aktualisierungen wacht das Gerät tagsüber alle 10 Minuten kurz auf (`HOME_CHECK_MINUTES`). Es zeichnet
 nur neu, wenn jemand gekommen oder gegangen ist, und behält dabei die SRF-Meldung. Ein Tastendruck aktualisiert sofort.
 
+**Party:** Kommt die letzte Person nach Hause, feiert das ganze Display mit Girlande, Konfetti und Partyhüten, bis zur nächsten
+vollen Aktualisierung (höchstens eine halbe Stunde, kurz vor 23 Uhr bis Mitternacht) oder bis zu einem Tastendruck.
+
 <details>
 <summary><b>Einrichtung mit Home Assistant</b></summary>
 
@@ -341,7 +344,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | iCal-Parser gegen [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events), 105 Zeitfenster mit Serien, Ausnahmen und Sommerzeit | 737 Vergleiche, **0 Abweichungen** |
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Anwesenheit, Dithering und über 50 Bildschirmzustände | 191 Prüfungen, **0 Fehler** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Anwesenheit, Dithering und über 50 Bildschirmzustände | 204 Prüfungen, **0 Fehler** |
 | [`tests/test_ota.py`](tests/test_ota.py) und [`server/access.test.mjs`](server/access.test.mjs) | Testschlüssel, beschädigte Pakete, Versionskonflikte, Zugriff mit gültigem oder falschem JWT | lokal bestanden |
 | SRF-Fotos und OTA am 19.12.2026 | 24 Bilder aus der SRF-Auswahl mit dem Firmware-Kern gerendert, Update über Cloudflare installiert | 24 von 24 mit Foto, zweimal [`running srf-480`](docs/logs/geraet_updates.log#L72) vom Gerät |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |

@@ -933,16 +933,17 @@ const char* const HEAD_LONG[] = {
     "  oooo         oooo  ",
     nullptr};
 
-// in colour (home) or black and white (away, unknown); (x, y) = bottom left of a 21 px wide box
-void drawHead(Canvas& c, int x, int y, bool longHair, bool colour) {
+// in colour (home) or black and white (away, unknown); (x, y) = bottom left of a box 21 px wide, times `k`
+void drawHead(Canvas& c, int x, int y, bool longHair, bool colour, int k = 1) {
   const char* const* rows = longHair ? HEAD_LONG : HEAD_SHORT;
   int h = 0;
   while (rows[h]) h++;
-  x += (21 - (int)strlen(rows[0])) / 2;
+  x += (21 - (int)strlen(rows[0])) / 2 * k;
   for (int j = 0; j < h; j++)
     for (int i = 0; rows[j][i]; i++) {
       const char p = rows[j][i];
-      if (p != ' ') c.pixel(x + i, y - h + 1 + j, p == '#' ? C_BLACK : p == '.' && colour ? C_YELLOW : C_WHITE);
+      if (p != ' ')
+        c.fillRect(x + i * k, y + 1 - (h - j) * k, k, k, p == '#' ? C_BLACK : p == '.' && colour ? C_YELLOW : C_WHITE);
     }
 }
 
@@ -1148,9 +1149,57 @@ void drawAirOverlay(Canvas& c, const Model& m) {
   }
 }
 
+// Everyone is home: bunting, confetti and big heads with party hats on the whole panel.
+void drawParty(Canvas& c, const Model& m) {
+  static const uint8_t COL[] = {C_RED, C_YELLOW, C_GREEN, C_WHITE, C_BLUE};
+  static const struct { uint8_t cone, mix, stripes, pompom; } HAT[] = {  // the last one purple: neither yellow nor white, on request
+      {C_RED, C_RED, C_WHITE, C_YELLOW}, {C_GREEN, C_GREEN, C_BLUE, C_WHITE},
+      {C_BLUE, C_BLUE, C_WHITE, C_RED}, {C_RED, C_BLUE, C_RED, C_RED}};
+  const int n = (int)m.people.size(), W = 800 / n, K = std::min(7, W / 26);
+  c.fill(C_BLACK);
+  uint32_t seed = 7;
+  auto rnd = [&](int k) { seed = seed * 1103515245u + 12345u; return (int)((seed >> 16) % k); };
+  for (int i = 0; i < 450; i++) {  // confetti, not behind the headline and the faces
+    const int x = rnd(800), y = 60 + rnd(420), a = rnd(9) - 4, b = rnd(9) - 4;
+    const uint8_t col = COL[rnd(5)];
+    if ((x > 280 && x < 520 && y < 186) || (y > 431 - 19 * K && abs(x % W - W / 2) < 12 * K)) continue;
+    if (i % 3) c.thickLine(x, y, x + a, y + b, 5, col);
+    else c.fillCircle(x, y, 3.5f, col);
+  }
+  for (int i = 0; i < 20; i++) {  // bunting, hanging in four arcs
+    auto sag = [](float x) { float t = fmodf(x, 200) / 100 - 1; return 6 + 22 * (1 - t * t); };
+    const float x = i * 40.f, y0 = sag(x + 4), y1 = sag(x + 36);
+    c.thickLine(x, sag(x), x + 39.9f, sag(x + 39.9f), 2, C_WHITE);
+    const float flag[] = {x + 4, y0, x + 36, y1, x + 20, (y0 + y1) / 2 + 30};
+    c.fillPolygon(flag, 3, COL[i % 5]);
+  }
+  const std::string title = "PARTY!";
+  int x = 400 - text::width(F_BIG, title) / 2;
+  for (size_t i = 0; i < title.size(); i++) x += text::draw(c, F_BIG, x, 138, title.substr(i, 1), COL[i % 4]);
+  text::drawCenter(c, F_HEAD, 400, 172, "Alle sind zuhause", C_WHITE);
+  for (int i = 0; i < n; i++) {
+    const Person& p = m.people[i];
+    const auto& hat = HAT[i % 4];
+    const int cx = W * i + W / 2, bottom = 438, top = bottom - 19 * K;
+    drawHead(c, cx - 21 * K / 2, bottom, p.figure == 'w', true, K);
+    const float hw = 5.5f * K, hy = top + 3.5f * K, tip = hy - 13 * K;  // hat: cone with stripes and a pompom
+    for (int y = (int)tip; y <= (int)hy; y++) {  // two colours as a checkerboard: purple from red and blue
+      const int r = std::max(0, (int)(hw * (y - tip) / (hy - tip)));
+      for (int x = cx - r; x <= cx + r; x++) c.pixel(x, y, (x + y) & 1 ? hat.cone : hat.mix);
+    }
+    for (float t : {0.25f, 0.6f})
+      c.thickLine(cx - hw * (1 - t), hy - 13 * K * t, cx + hw * (1 - t), hy - 13 * K * t, K * 0.9f, hat.stripes);
+    c.fillCircle(cx, tip, 1.8f * K, hat.pompom);
+    const int tw = text::width(F_HEAD, p.name);
+    c.fillRoundRect(cx - tw / 2 - 10, 445, tw + 20, 27, 8, C_GREEN);
+    text::drawCenter(c, F_HEAD, cx, 466, p.name, C_WHITE);
+  }
+}
+
 }  // namespace
 
 void render(Canvas& c, const Model& m) {
+  if (m.party && !m.people.empty()) return drawParty(c, m);
   c.fill(C_BLACK);
   drawDateTile(c, m);
   drawWeatherTile(c, m);
