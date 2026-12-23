@@ -17,6 +17,8 @@ struct Buf {  // growable PSRAM buffer, always NUL-terminated
 // No download starts after this many ms since boot (0 = no limit): the 3-minute watchdog must
 // still leave time for the panel refresh, even when servers hang.
 void netDeadline(uint32_t msSinceBoot);
+// fetchCached: true = take the cached copy as if just downloaded, go online only without a usable one.
+void netPreferCache(bool on);
 struct HttpHeader {  // extra request header, e.g. the update server's access token (only sent where given)
   const char* name;
   const char* value;

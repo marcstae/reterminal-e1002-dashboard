@@ -115,7 +115,11 @@ weg, mit **«?»** ist es unbekannt, etwa während Home Assistant startet. Namen
 `secrets.h`. Ohne `HOME_PEOPLE` bleibt der Platz leer.
 
 Zwischen zwei Aktualisierungen wacht das Gerät tagsüber alle 10 Minuten kurz auf (`HOME_CHECK_MINUTES`). Es zeichnet
-nur neu, wenn jemand gekommen oder gegangen ist, und behält dabei die SRF-Meldung. Ein Tastendruck aktualisiert sofort.
+nur neu, wenn jemand gekommen oder gegangen ist, und behält dabei die SRF-Meldung und die Daten der letzten
+Aktualisierung (höchstens 30 Minuten alt). Ein Tastendruck aktualisiert sofort.
+
+Ist niemand zuhause, zeichnet es nur alle 2 Stunden neu (`EMPTY_REFRESH_HOURS`), schaut aber weiter alle 10 Minuten
+nach und zeigt dem Ersten, der heimkommt, wieder ein aktuelles Bild.
 
 **Party:** Kommt die letzte Person nach Hause, feiert das ganze Display mit Girlande, Konfetti und Kronen, bis zur nächsten
 vollen Aktualisierung (höchstens eine halbe Stunde, kurz vor 23 Uhr bis Mitternacht) oder bis zu einem Tastendruck.
@@ -209,7 +213,7 @@ Ort, Feeds, Intervalle und Nachtpause stehen in [`config.h`](firmware/eink_dashb
 Das Gerät wacht kurz nach :00 und :30 auf, zwischen 23 und 6 Uhr nur um Mitternacht. Dazwischen schaut es tagsüber
 alle 10 Minuten nach, [wer zuhause ist](#wer-ist-zuhause). Ein voller Durchgang dauert rund
 45 s, davon 29 s allein der Refresh des Panels. Das WLAN steht nach 1,6 s, ab dem zweiten Mal ohne Suchlauf.
-Geschätzt reicht der Akku knapp 4 Wochen; gemessen ist das nicht.
+Geschätzt reicht der Akku gut 5 Wochen; gemessen ist das nicht.
 
 <details>
 <summary><b>Robustheit, Displaypflege und Akku im Detail</b></summary>
@@ -224,9 +228,11 @@ Geschätzt reicht der Akku knapp 4 Wochen; gemessen ist das nicht.
   und bleiben über den Deep Sleep erhalten.
 - **Displaypflege** nach Seeed: mindestens einmal täglich neu zeichnen. Bei 5 % Akku ersetzt «Akku leer» das Bild,
   bevor das Gerät ausgeht. Nach dem Laden startet es von selbst.
-- **Akku-Schätzung:** 35 Durchgänge à 45 s pro Tag bei rund 1 mAh pro 42 s ergeben gut 38 mAh. Dazu
-  kommen 68 kurze Blicke auf die Anwesenheit à rund 5 s (8 mAh) und angenommen 10 zusätzliche Refreshs (11 mAh). Bei
-  angenommenen 1500 mAh nutzbarer Kapazität sind das rund 26 Tage, ohne Anwesenheit 39.
+- **Stromsparen:** Während der 29 s Refresh schläft der Chip (Light Sleep, geweckt durch BUSY). Anfragen an denselben
+  Server teilen sich eine Verbindung. Kommt oder geht jemand, wird nichts neu geladen, was noch frisch ist.
+- **Akku-Schätzung:** Mit angenommenen 40 mA für den wachen Chip, 60 mA fürs WLAN und 27 mA fürs Panel braucht ein
+  simulierter Tag (37 volle Durchgänge, 70 Blicke auf die Anwesenheit) 27 mAh, ohne das Stromsparen 46. Der Ruhestrom
+  der Platine ist nicht bekannt und fehlt darin.
 - **Gemessener Kaltstart** vom 28.11.2026 ([vollständiges Log](docs/logs/geraet_aufwachen.log)):
 
 ```text
@@ -349,7 +355,8 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 |---|---|---|
 | [`tests/test_ics.py`](tests/test_ics.py) | iCal-Parser gegen [`recurring_ical_events`](https://github.com/niccokunzmann/python-recurring-ical-events), 105 Zeitfenster mit Serien, Ausnahmen und Sommerzeit | 737 Vergleiche, **0 Abweichungen** |
 | derselbe Test, echter Google-Kalender | 2024 bis 2027, nicht im Repo | 402 Vergleiche, **0 Abweichungen** |
-| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Anwesenheit, Dithering und über 50 Bildschirmzustände | 222 Prüfungen, **0 Fehler** |
+| [`tools/test_core.sh`](tools/test_core.sh) | Kern mit ASan und UBSan, SRF-Bildvarianten, beschädigte Bilder, APOD, Rangliste, Lüft-Coach, Anwesenheit, Warten auf das Panel, Dithering und über 50 Bildschirmzustände | 252 Prüfungen, **0 Fehler** |
+| [`tests/test_net.py`](tests/test_net.py) | Downloads mit dem echten `HTTPClient` des ESP32-Kerns gegen einen Server, der Verbindungen abbricht, Antworten kürzt oder schweigt; Zugangsdaten nur beim eigenen Server | 11 Testfälle, **0 Fehler** |
 | [`tests/test_ota.py`](tests/test_ota.py) und [`server/access.test.mjs`](server/access.test.mjs) | Testschlüssel, beschädigte Pakete, Versionskonflikte, Zugriff mit gültigem oder falschem JWT | lokal bestanden |
 | SRF-Fotos und OTA am 19.12.2026 | 24 Bilder aus der SRF-Auswahl mit dem Firmware-Kern gerendert, Update über Cloudflare installiert | 24 von 24 mit Foto, zweimal [`running srf-480`](docs/logs/geraet_updates.log#L72) vom Gerät |
 | Dithering gegen epdoptimize | C++-Nachbau gegen die Bibliothek in Node: Foto, Flächen, Verlauf | **pixelgenau gleich** |
@@ -365,6 +372,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 pip install -r tools/requirements.txt
 python3 tests/test_ics.py                      # Kalender (oder --ics eigener.ics)
 tools/test_core.sh                             # Kern, Bilder in host/build/test_core
+python3 tests/test_net.py                      # Downloads, braucht den ESP32-Kern der Arduino IDE
 python3 tests/test_ota.py                      # lokale Testpakete ohne Gerät
 npm ci --prefix server && node --test server/access.test.mjs  # Node.js 24
 python3 tools/dither_eval.py table --imgs DIR  # Dithering-Messung auf eigenen Bildern
@@ -408,7 +416,7 @@ firmware/eink_dashboard/   Arduino-Sketch: config.h, secrets.example.h, net.cpp 
   src/core/                portabler Kern: Layout, iCal, Wetter, News, NASA-Bild, Benzin, Anwesenheit, Lüft-Coach, Dithering, Fonts
 host/                      Mac-Vorschau mit demselben Kern, Demo-Daten
 server/                    Update-Server (Docker Compose, nginx, JWT-Prüfung und Release-Empfang)
-tests/                     Kalender- und Kern-Tests
+tests/                     Kalender-, Kern- und Download-Tests
 tools/                     bauen, flashen, Release, Log, Vorschau, Messungen, README-Bilder
 docs/                      Bilder und Messprotokolle
 ```

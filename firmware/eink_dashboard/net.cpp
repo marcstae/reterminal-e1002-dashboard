@@ -2,6 +2,7 @@
 #include <HTTPClient.h>
 #include <LittleFS.h>
 #include <NetworkClientSecure.h>
+#include <memory>
 
 #define LOG(...) Serial.printf(__VA_ARGS__)
 
@@ -62,31 +63,50 @@ class UntilStream : public Stream {  // like BufStream, but stops the download a
 
 static uint32_t g_deadline = 0;
 void netDeadline(uint32_t msSinceBoot) { g_deadline = msSinceBoot; }
+static bool g_preferCache = false;
+void netPreferCache(bool on) { g_preferCache = on; }
 
 // One GET; the body goes into `sink`. code = HTTP status (or a negative HTTPClient error).
+// The connection stays open for the next request to the same server (a new one costs 1-2 s of Wi-Fi), but only
+// after a complete answer. Another server gets a new HTTPClient: no header or login can reach the wrong one.
 static bool request(const String& url, Stream& sink, const HttpHeader* headers, size_t nHeaders, int& code) {
-  NetworkClientSecure client;
-  client.useBuiltinCACertBundle();
-  client.setHandshakeTimeout(15);  // seconds; the default of 120 s would eat the watchdog's budget
-  HTTPClient http;
-  // Access credentials belong only to the configured OTA origin.
-  http.setFollowRedirects(nHeaders ? HTTPC_DISABLE_FOLLOW_REDIRECTS : HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setTimeout(15000);
-  http.setUserAgent("eink-dashboard/1.0");
-  // plain "identity": some servers (tcs.ch) answer the default "identity;q=1,chunked;q=0.1,*;q=0" with gzip
-  http.setAcceptEncoding("identity");
+  static NetworkClientSecure client;
+  static std::unique_ptr<HTTPClient> http;
+  static String origin;
+  const String to = url.substring(0, url.indexOf('/', 8));  // https://host
+  if (to != origin) http.reset();
+  origin = to;
   code = -1;
-  if (!http.begin(client, url)) return false;
-  for (size_t i = 0; i < nHeaders; i++) http.addHeader(headers[i].name, headers[i].value);
-  code = http.GET();
-  if (code != HTTP_CODE_OK) {
-    http.end();
-    return false;
+  for (bool kept = http != nullptr;; kept = false) {
+    if (!http) {
+      client.useBuiltinCACertBundle();
+      client.setHandshakeTimeout(15);  // seconds; the default of 120 s would eat the watchdog's budget
+      http.reset(new HTTPClient);
+      http->setTimeout(15000);
+      http->setUserAgent("eink-dashboard/1.0");
+      // plain "identity": some servers (tcs.ch) answer the default "identity;q=1,chunked;q=0.1,*;q=0" with gzip
+      http->setAcceptEncoding("identity");
+    }
+    // Access credentials belong only to the configured OTA origin.
+    http->setFollowRedirects(nHeaders ? HTTPC_DISABLE_FOLLOW_REDIRECTS : HTTPC_STRICT_FOLLOW_REDIRECTS);
+    if (!http->begin(client, url)) break;
+    for (size_t i = 0; i < nHeaders; i++) http->addHeader(headers[i].name, headers[i].value);
+    code = http->GET();
+    if (code < 0 && kept) {  // the server had closed the kept connection: once more with a new one
+      http.reset();
+      continue;
+    }
+    if (code != HTTP_CODE_OK) break;
+    const int n = http->writeToStream(&sink);
+    if (n <= 0) {
+      if (n < 0) code = n;
+      break;
+    }
+    http->end();
+    return true;
   }
-  int n = http.writeToStream(&sink);
-  http.end();
-  if (n < 0) code = n;
-  return n > 0;
+  http.reset();  // the rest of this answer must not be taken for the next one
+  return false;
 }
 
 bool httpGet(const String& url, Buf& out, size_t maxBytes, const HttpHeader* headers, size_t nHeaders) {
@@ -167,6 +187,7 @@ bool cacheLoad(const char* name, Buf& b, const char* key) {
 bool fetchCached(const char* name, const String& url, Buf& b, bool& fromCache,
                  const std::function<bool(const Buf&)>& usable) {
   fromCache = false;
+  if (g_preferCache && cacheLoad(name, b) && usable(b)) return true;
   uint32_t t0 = millis();
   if (httpGet(url, b)) {
     if (usable(b)) {  // only a complete, readable copy replaces the last good one

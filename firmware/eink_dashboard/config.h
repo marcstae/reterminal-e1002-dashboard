@@ -56,6 +56,7 @@
 // Who is home (names: HOME_PEOPLE in secrets.h): in between, during the day, only look and redraw
 // when someone came or left. Longer = less battery.
 #define HOME_CHECK_MINUTES 10
+#define EMPTY_REFRESH_HOURS 2  // nobody home: a new picture only this often (and at once when someone is back)
 
 // Screen care (Seeed: refresh at least once a day, clear the screen when the device is not used)
 #define BATTERY_EMPTY_PCT 5    // at or below: replace the dashboard by a blank "battery empty" notice

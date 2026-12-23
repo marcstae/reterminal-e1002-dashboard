@@ -17,4 +17,8 @@ bool allArrived(const std::string& before, const std::string& now, size_t n) {
   return before.find('a') < (now[n] == 'h' ? n + 1 : n);
 }
 
+bool nobody(const std::string& letters, size_t n) {
+  return n && letters.size() >= n && letters.find_first_not_of('a') >= n && letters.find('h') == std::string::npos;
+}
+
 }  // namespace home

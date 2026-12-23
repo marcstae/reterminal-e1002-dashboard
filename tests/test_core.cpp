@@ -17,6 +17,7 @@
 #include "image.h"
 #include "layout.h"
 #include "news.h"
+#include "panel.h"
 #include "text.h"
 #include "timeutil.h"
 #include "weather.h"
@@ -258,6 +259,9 @@ static void testHome() {
                        {"hhhhh", "hhhha"}, {"hhhha", "hhhha"}, {"hhhha", "hhhh?"}, {"hhhhh", "hhhah"}, {"", ""}})
     CHECK(!home::allArrived(s.first, s.second, 4), "no party: %s -> %s", s.first.c_str(), s.second.c_str());
   CHECK(!home::allArrived("a", "h", 0), "no people set up: no party for a guest alone");
+  for (const char* s : {"aaaaa", "aaaa?", "aaaa"}) CHECK(home::nobody(s, 4), "nobody home: %s", s);
+  for (const char* s : {"aahaa", "aaa?a", "????" "?", "aaaah", "hhhhh", "aaa", ""}) CHECK(!home::nobody(s, 4), "not surely empty: %s", s);
+  CHECK(!home::nobody("a", 0), "no people set up: never empty");
 }
 
 // ------------------------------------------------------------------ layout under many models
@@ -579,6 +583,36 @@ static void testLayout(const char* dir) {
   layout::renderMessage(c, "Keine WLAN-Verbindung", std::string(2000, 'a').c_str());
 }
 
+// A panel that pulls BUSY low in the given spans (ms since the start of the refresh), looked at after `from` ms.
+static void testPanel() {
+  typedef std::vector<std::pair<uint32_t, uint32_t>> Spans;
+  uint32_t t0, t;
+  int naps;
+  auto wait = [&](const Spans& busy, uint32_t from = 0, bool canSleep = true, uint32_t start = 1000) {
+    t0 = start; t = start + from; naps = 0;
+    auto low = [&](uint32_t at) { for (auto& s : busy) if (at - t0 >= s.first && at - t0 < s.second) return true; return false; };
+    return panel::waitRefresh(t0, [&] { return t; }, [&] { return low(t); }, [&] {
+      naps++;
+      if (!canSleep) { t++; return; }
+      for (int i = 0; i < 1000 && low(t); i++) t++;  // wakes when BUSY rises, at the latest after 1 s
+    }, [&] { t += 5; });
+  };
+  auto about = [](uint32_t a, uint32_t b) { return a >= b && a <= b + 10; };
+  const Spans usual = {{2, 29200}};
+  CHECK(about(wait(usual), 29200) && t - t0 < 29300 && naps == 30, "refresh of 29.2 s: %u naps", naps);
+  CHECK(about(wait(usual, 20001), 29200) && naps == 10, "the driver gave up after 20 s: the rest is waited for");
+  CHECK(about(wait(usual, 0, false), 29200), "sleep refused: the same by polling");
+  CHECK(about(wait(usual, 0, true, 0xFFFFFFFFu - 9000), 29200), "millis() wraps during the refresh");
+  CHECK(about(wait({{900, 25000}}), 25000), "BUSY starts late");
+  for (uint32_t at : {1600u, 12000u, 12999u, 28000u})
+    CHECK(about(wait({{2, at}, {at + 40, 29200}}), 29200), "BUSY high for 40 ms at %u is not the end", at);
+  CHECK(wait({}) == 0 && t - t0 < 1600, "no panel: noticed after 1.5 s");
+  CHECK(wait({{2, 300}}) == 0 && t - t0 < 1600, "only a pulse: no refresh");
+  CHECK(wait({{2, 3900}}) == 0, "too short for a refresh");
+  CHECK(wait({{2, 900000}}) == 0 && t - t0 < 61001, "stuck: given up after %u ms", t - t0);
+  CHECK(wait(usual, 40000) == 40000, "looked at after it was done");
+}
+
 int main(int argc, char** argv) {
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
   tzset();
@@ -587,6 +621,7 @@ int main(int argc, char** argv) {
   testNews();
   testFuel();
   testHome();
+  testPanel();
   testAir();
   testDither();
   testPicture();

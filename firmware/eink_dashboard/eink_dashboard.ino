@@ -18,6 +18,7 @@
 #include <WiFi.h>
 #include <Preferences.h>
 #include <Wire.h>
+#include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #include <GxEPD2_EPD.h>
 #include <epd7c/GxEPD2_730c_GDEP073E01.h>
@@ -39,6 +40,7 @@
 #include "src/core/image.h"
 #include "src/core/layout.h"
 #include "src/core/news.h"
+#include "src/core/panel.h"
 #include "src/core/timeutil.h"
 #include "src/core/weather.h"
 
@@ -92,6 +94,7 @@ RTC_DATA_ATTR int g_rhN = 0;
 // who is home as shown on the panel, and whether the next timer wake-up only looks for a change
 RTC_DATA_ATTR char g_home[16] = "";
 RTC_DATA_ATTR bool g_homeCheck = false;
+RTC_DATA_ATTR time_t g_dataAt = 0;  // the last refresh that could download everything it shows
 RTC_DATA_ATTR float g_fuelAvg = NAN;  // Swiss average, date of TCS's row, when it was fetched
 RTC_DATA_ATTR time_t g_fuelAvgDate = 0, g_fuelAvgAt = 0;
 // which firmware wrote the values above: after an update that was rolled back, the old firmware wakes
@@ -115,6 +118,7 @@ static void resetRtcState() {
   g_rhN = 0;
   g_home[0] = 0;
   g_homeCheck = false;
+  g_dataAt = 0;
   otaResetState();
   g_rtcLayout = RTC_LAYOUT;
 }
@@ -192,7 +196,19 @@ static void readClimate(float& t, float& h) {
 }
 
 // ---------------------------------------------------------------- display
+// Light sleep until BUSY rises, at most 1 s (timeouts and the watchdog go on). Wi-Fi must be off.
+static void napWhileBusy(const void*) {
+  Serial.flush();
+  gpio_wakeup_enable((gpio_num_t)EPD_BUSY, GPIO_INTR_HIGH_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
+  esp_sleep_enable_timer_wakeup(1000000ULL);
+  if (esp_light_sleep_start() != ESP_OK) delay(1);  // BUSY is already high, or sleep is not possible now
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  gpio_wakeup_disable((gpio_num_t)EPD_BUSY);
+}
+
 static bool showOnPanel(const uint8_t* px) {
+  WiFi.mode(WIFI_OFF);  // still on when a message is shown; light sleep needs it off
   static const uint8_t NATIVE[6] = {0x0, 0x1, 0x2, 0x3, 0x5, 0x6};  // black white yellow red blue green
   const size_t n = Canvas::W * Canvas::H / 2;
   uint8_t* packed = (uint8_t*)ps_malloc(n);
@@ -201,24 +217,19 @@ static bool showOnPanel(const uint8_t* px) {
   for (size_t i = 0; i < n; i++) packed[i] = (NATIVE[px[2 * i] % 6] << 4) | NATIVE[px[2 * i + 1] % 6];
   hspi.begin(EPD_SCK, -1, EPD_MOSI, -1);
   epd.selectSPI(hspi, SPISettings(4000000, MSBFIRST, SPI_MODE0));
+  epd.setBusyCallback(napWhileBusy);
   epd.init(115200, true, 10, false);  // 115200 = print busy timings
   uint32_t t0 = millis();
   epd.writeNative(packed, nullptr, 0, 0, Canvas::W, Canvas::H, true, false, false);
   const uint32_t start = millis();
   epd.refresh(false);
   // GxEPD2 returns after 20 s. A real refresh takes much longer than a brief BUSY pulse.
-  uint32_t busy = millis() - start;
-  while (millis() - start < 60000) {
-    uint32_t elapsed = millis() - start;
-    if (digitalRead(EPD_BUSY) == LOW) busy = elapsed;
-    else if (elapsed >= 1500 && elapsed - busy >= 50) break;
-    delay(5);
-  }
-  bool ready = digitalRead(EPD_BUSY) != LOW;
-  if (ready) epd.hibernate();
+  const uint32_t busy = panel::waitRefresh(start, [] { return millis(); }, [] { return digitalRead(EPD_BUSY) == LOW; },
+                                           [] { napWhileBusy(nullptr); }, [] { delay(5); });
+  if (digitalRead(EPD_BUSY) != LOW) epd.hibernate();
   free(packed);
-  if (!ready || busy < 4000 || busy >= 60000) {
-    LOG("panel: no completed refresh (BUSY %u ms)\n", (unsigned)busy);
+  if (!busy) {
+    LOG("panel: no completed refresh (%u ms)\n", (unsigned)(millis() - start));
     return false;
   }
   g_quietS = 0;
@@ -269,13 +280,18 @@ static void sleepFor(uint64_t seconds) {
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   if (seconds) esp_sleep_enable_timer_wakeup(seconds * 1000000ULL);
+  else esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);  // still set by napWhileBusy()
   armWakeUp();
   esp_deep_sleep_start();
 }
 
 // The next full refresh, or before that (not at night) a short look at who is home.
 static void sleepUntilNext() {
-  const time_t now = time(nullptr), full = nextWake(now);
+  const time_t now = time(nullptr);
+  time_t full = nextWake(now);
+  if (home::nobody(g_home, PEOPLE.size()))  // but always at midnight; 5 min: the data came a little after the wake-up
+    while (full - g_dataAt < EMPTY_REFRESH_HOURS * 3600 - 300 && tu::localDay(full) == tu::localDay(now))
+      full = nextWake(full);
   const time_t look = (now / (HOME_CHECK_MINUTES * 60) + 1) * (HOME_CHECK_MINUTES * 60) + 20;
   struct tm lt;
   localtime_r(&look, &lt);
@@ -570,6 +586,9 @@ void setup() {
 
   // ---- downloads (falls back to cached copies; "Daten alt" when online but a download failed)
   netDeadline(100000);  // the watchdog fires at 180 s: leave time for rendering and the panel
+  // someone came or left: the data of the last refresh is still good, only the people are new
+  const bool reuse = homeCheck && m.now >= g_dataAt && m.now - g_dataAt < REFRESH_MINUTES * 60;
+  netPreferCache(reuse);
   Buf b;
   bool cached;
   auto stale = [&](bool c) { if (c && online) m.status = "Daten alt"; };
@@ -627,6 +646,7 @@ void setup() {
     std::vector<NewsItem> pool = news::rank(feeds, m.now, NEWS_MAX_AGE_HOURS, NEWS_POOL);
     chooseStory(feeds, pool, move, m);
   }
+  if (!reuse) g_dataAt = online && m.status.empty() && !m.airOverlay ? m.now : 0;  // the coach skips the news
   // Give the picture priority over the large, infrequently updated fuel page.
   b.clear();
   if (m.newsOk || m.apodOk) loadPicture(m, online);
@@ -659,7 +679,7 @@ void setup() {
   if (g_fuelAvgDate && m.now - g_fuelAvgDate < FUEL_AVG_MAX_AGE_DAYS * 86400) m.fuelAvg = g_fuelAvg;
   b.clear();
   // after deep sleep syncTime() takes the RTC's time; NTP has normally answered during the downloads
-  if (online) {
+  if (online && !reuse) {
     // (the status reads COMPLETED only once, then it goes back to RESET: read it once per try)
     uint32_t t0 = millis();
     sntp_sync_status_t st;

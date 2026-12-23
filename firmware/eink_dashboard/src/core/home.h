@@ -14,4 +14,7 @@ std::string parse(const char* json, size_t len, size_t n);
 // after a restart of Home Assistant).
 bool allArrived(const std::string& before, const std::string& now, size_t n);
 
+// All `n` are away for certain and the guest is not there either.
+bool nobody(const std::string& letters, size_t n);
+
 }  // namespace home
