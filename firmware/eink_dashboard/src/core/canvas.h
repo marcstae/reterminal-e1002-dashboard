@@ -34,7 +34,8 @@ class Canvas {
   void dottedHline(int x, int y, int w, uint8_t c, int on = 1, int off = 2);
   // capsule-shaped thick line (round caps)
   void thickLine(float x0, float y0, float x1, float y1, float width, uint8_t c);
-  void fillCircle(float cx, float cy, float r, uint8_t c);
+  // `mix`: second colour, as a checkerboard (purple from red and blue)
+  void fillCircle(float cx, float cy, float r, uint8_t c, uint8_t mix = C_NONE);
   void ring(float cx, float cy, float r, float t, uint8_t c);
   void fillPolygon(const float* xy, int n, uint8_t c);
   // ordered-dither tint: `level`/16 of the pixels get c1, the rest c2 (C_NONE = keep)

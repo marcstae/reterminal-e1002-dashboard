@@ -552,6 +552,9 @@ static void testLayout(const char* dir) {
   x.party = true;
   render("party", x, dir);
   const std::vector<uint8_t> party = g_px;
+  auto at = [&](int px, int py) { return g_px[py * 800 + px]; };
+  for (int px : {100, 300, 500, 700}) CHECK(at(px, 305) == C_YELLOW, "a golden crown for everyone (%d)", px);
+  CHECK(at(700, 317) + at(701, 317) == C_RED + C_BLUE && at(700, 317) != at(701, 317), "the last jewels are purple");
   x.status = "Daten alt"; x.batteryPct = 4; render("party", x, dir);
   CHECK(party == g_px, "party: the whole panel, no status line");
   x.guest = {"Emil", 'm', 'a'}; render("party", x, dir);

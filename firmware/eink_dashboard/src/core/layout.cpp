@@ -1149,13 +1149,11 @@ void drawAirOverlay(Canvas& c, const Model& m) {
   }
 }
 
-// Everyone is home: bunting, confetti and big heads with party hats on the whole panel. With the guest: bonus
-// level, rays and the guest in the middle with a crown.
+// Everyone is home: bunting, confetti and big heads with crowns on the whole panel. With the guest: bonus
+// level, rays and the guest in the middle as a clown.
 void drawParty(Canvas& c, const Model& m) {
   static const uint8_t COL[] = {C_RED, C_YELLOW, C_GREEN, C_WHITE, C_BLUE};
-  static const struct { uint8_t cone, mix, stripes, pompom; } HAT[] = {  // the last one purple: neither yellow nor white, on request
-      {C_RED, C_RED, C_WHITE, C_YELLOW}, {C_GREEN, C_GREEN, C_BLUE, C_WHITE},
-      {C_BLUE, C_BLUE, C_WHITE, C_RED}, {C_RED, C_BLUE, C_RED, C_RED}};
+  static const uint8_t GEM[][2] = {{C_RED, C_NONE}, {C_GREEN, C_NONE}, {C_BLUE, C_NONE}, {C_RED, C_BLUE}};  // jewels, the last ones purple
   const bool bonus = m.guest.state == 'h' && !m.guest.name.empty();
   const int n = (int)m.people.size() + bonus, mid = n / 2, W = 800 / n, K = std::min(7, W / 26);
   const std::string title = bonus ? "BONUSLEVEL!" : "PARTY!";
@@ -1194,32 +1192,36 @@ void drawParty(Canvas& c, const Model& m) {
   text::drawCenter(c, F_HEAD, 400, 172, bonus ? m.guest.name + " ist auch da" : "Alle sind zuhause", C_WHITE);
   for (int i = 0; i < n; i++) {
     const bool guest = bonus && i == mid;
-    const int k = bonus && i > mid ? i - 1 : i;  // everyone keeps the same hat in the bonus level
+    const int k = bonus && i > mid ? i - 1 : i;  // everyone keeps their crown in the bonus level
     const Person& p = guest ? m.guest : m.people[k];
-    const auto& hat = HAT[k % 4];
     const int cx = W * i + W / 2, bottom = 438, top = bottom - 19 * K;
     drawHead(c, cx - 21 * K / 2, bottom, p.figure == 'w', true, K);
-    const float hw = 5.5f * K, hy = top + 3.5f * K, tip = hy - 13 * K;  // hat: cone with stripes and a pompom
+    const float hw = 5.5f * K, hy = top + 3.5f * K;
     const int nw = text::width(F_HEAD, p.name);
     c.fillRoundRect(cx - nw / 2 - 10, 445, nw + 20, 27, 8, guest ? C_RED : C_GREEN);
     text::drawCenter(c, F_HEAD, cx, 466, p.name, C_WHITE);
-    if (guest) {
-      const float crown[] = {cx - hw, hy, cx + hw, hy, cx + hw * 1.2f, hy - 8 * K, cx + hw / 2, hy - 4 * K,
-                             (float)cx, hy - 10 * K, cx - hw / 2, hy - 4 * K, cx - hw * 1.2f, hy - 8 * K};
-      c.fillPolygon(crown, 7, C_YELLOW);
-      for (int j = -1; j <= 1; j++) {
-        c.fillCircle(cx + j * hw * 1.2f, hy - (j ? 8 : 10) * K, K, C_RED);
-        c.fillCircle(cx + j * hw * 0.6f, hy - 1.8f * K, 0.8f * K, j ? C_BLUE : C_RED);
+    if (guest) {  // clown: tufts of red hair, hat in two colours with pompoms and a ruff, red nose
+      const float tip = hy - 13 * K;
+      for (int s : {-1, 1}) {
+        c.fillCircle(cx + s * 8.5f * K, top + 4.5f * K, 2.2f * K, C_RED);
+        c.fillCircle(cx + s * 10.2f * K, top + 7 * K, 2.2f * K, C_RED);
+        const float half[] = {(float)cx, tip, (float)cx, hy, cx + s * hw, hy};
+        c.fillPolygon(half, 3, s < 0 ? C_BLUE : C_YELLOW);
       }
+      for (int j = -3; j <= 3; j++) c.fillCircle(cx + j * hw / 3, hy, 1.5f * K, C_WHITE);
+      for (float t : {0.27f, 0.6f}) c.fillCircle(cx, hy - 13 * K * t, 1.1f * K, C_RED);
+      c.fillCircle(cx, tip, 1.8f * K, C_RED);
+      c.fillCircle(cx, bottom - 6.8f * K, 1.4f * K, C_RED);
       continue;
     }
-    for (int y = (int)tip; y <= (int)hy; y++) {  // two colours as a checkerboard: purple from red and blue
-      const int r = std::max(0, (int)(hw * (y - tip) / (hy - tip)));
-      for (int x = cx - r; x <= cx + r; x++) c.pixel(x, y, (x + y) & 1 ? hat.cone : hat.mix);
+    const float crown[] = {cx - hw, hy, cx + hw, hy, cx + hw * 1.2f, hy - 8 * K, cx + hw / 2, hy - 4 * K,
+                           (float)cx, hy - 10 * K, cx - hw / 2, hy - 4 * K, cx - hw * 1.2f, hy - 8 * K};
+    const uint8_t* gem = GEM[k % 4];
+    c.fillPolygon(crown, 7, C_YELLOW);
+    for (int j = -1; j <= 1; j++) {
+      c.fillCircle(cx + j * hw * 1.2f, hy - (j ? 8 : 10) * K, K, gem[0], gem[1]);
+      c.fillCircle(cx + j * hw * 0.6f, hy - 1.8f * K, 0.8f * K, gem[0], gem[1]);
     }
-    for (float t : {0.25f, 0.6f})
-      c.thickLine(cx - hw * (1 - t), hy - 13 * K * t, cx + hw * (1 - t), hy - 13 * K * t, K * 0.9f, hat.stripes);
-    c.fillCircle(cx, tip, 1.8f * K, hat.pompom);
   }
 }
 

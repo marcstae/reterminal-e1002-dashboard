@@ -117,10 +117,10 @@ weg, mit **«?»** ist es unbekannt, etwa während Home Assistant startet. Namen
 Zwischen zwei Aktualisierungen wacht das Gerät tagsüber alle 10 Minuten kurz auf (`HOME_CHECK_MINUTES`). Es zeichnet
 nur neu, wenn jemand gekommen oder gegangen ist, und behält dabei die SRF-Meldung. Ein Tastendruck aktualisiert sofort.
 
-**Party:** Kommt die letzte Person nach Hause, feiert das ganze Display mit Girlande, Konfetti und Partyhüten, bis zur nächsten
+**Party:** Kommt die letzte Person nach Hause, feiert das ganze Display mit Girlande, Konfetti und Kronen, bis zur nächsten
 vollen Aktualisierung (höchstens eine halbe Stunde, kurz vor 23 Uhr bis Mitternacht) oder bis zu einem Tastendruck.
 
-**Bonuslevel:** Ist dann auch noch ein bestimmter Gast da, steht er mit Krone in der Mitte. Er kann auch später dazukommen.
+**Bonuslevel:** Ist dann auch noch ein bestimmter Gast da, steht er mit Clownhut in der Mitte. Er kann auch später dazukommen.
 In der Statuszeile erscheint er nicht.
 
 <details>

@@ -98,7 +98,7 @@ void Canvas::thickLine(float x0, float y0, float x1, float y1, float width, uint
     }
 }
 
-void Canvas::fillCircle(float cx, float cy, float r, uint8_t c) {
+void Canvas::fillCircle(float cx, float cy, float r, uint8_t c, uint8_t mix) {
   int y0 = (int)floorf(cy - r), y1 = (int)ceilf(cy + r);
   for (int y = y0; y <= y1; y++) {
     float dy = y + 0.5f - cy;
@@ -107,6 +107,7 @@ void Canvas::fillCircle(float cx, float cy, float r, uint8_t c) {
     float s = sqrtf(h);
     int a = (int)lroundf(cx - s), b = (int)lroundf(cx + s);
     hline(a, y, b - a, c);
+    for (int x = a + ((a + y) & 1); x < b; x += 2) pixel(x, y, mix);
   }
 }
 
