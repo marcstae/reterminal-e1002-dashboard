@@ -13,7 +13,8 @@ Das Display holt sich alles selbst übers WLAN, zeichnet es neu und schläft bis
 - **[Lüft-Coach](#lüft-coach):** sagt, wann Lüften gegen Feuchte oder Hitze hilft, mit Bauphysik statt Faustregel.
 - **[Updates über das Netz](#updates-über-das-netz):** Ende zu Ende verschlüsselt, signiert, mit automatischem Rückfall.
 - **[Fotos in sechs Farben](#fotos-in-sechs-farben):** gemessenes Rasterverfahren, dazu epdoptimize zum Vergleich.
-- **Wochenlang ohne Kabel:** rund 45 s wach pro halbe Stunde und dazwischen zweimal ein paar Sekunden, sonst Deep Sleep.
+- **Wochenlang ohne Kabel:** pro halbe Stunde rund 15 s wach und dazwischen zweimal ein paar Sekunden, sonst schläft
+  der Chip, auch während das Panel sein Bild aufbaut.
 - **Auf dem Mac prüfbar:** Vorschau und Tests laufen mit dem Code der Firmware.
 
 ## Der Bildschirm
@@ -208,12 +209,14 @@ Ort, Feeds, Intervalle und Nachtpause stehen in [`config.h`](firmware/eink_dashb
 
 ## Wie es läuft
 
-<img src="docs/img/ablauf.png" width="720" alt="Zeitlicher Ablauf eines Aufwachens: WLAN, Downloads, Zeichnen, 29 s Panel-Refresh">
+<img src="docs/img/ablauf.png" width="720" alt="Zeitlicher Ablauf eines Kaltstarts, gemessen am 28.11.2026: WLAN, Downloads, Zeichnen, 29 s Panel-Refresh">
 
 Das Gerät wacht kurz nach :00 und :30 auf, zwischen 23 und 6 Uhr nur um Mitternacht. Dazwischen schaut es tagsüber
-alle 10 Minuten nach, [wer zuhause ist](#wer-ist-zuhause). Ein voller Durchgang dauert rund
-45 s, davon 29 s allein der Refresh des Panels. Das WLAN steht nach 1,6 s, ab dem zweiten Mal ohne Suchlauf.
-Geschätzt reicht der Akku gut 5 Wochen; gemessen ist das nicht.
+alle 10 Minuten nach, [wer zuhause ist](#wer-ist-zuhause). Ist niemand da, gibt es nur alle 2 Stunden ein neues Bild.
+
+Ein voller Durchgang dauert rund 45 s. Davon entfallen 29 s auf den Refresh des Panels, und in dieser Zeit schläft der
+Chip. Das WLAN steht nach 1,6 s, ab dem zweiten Mal ohne Suchlauf. Geschätzt reicht der Akku rund 6 Wochen; gemessen
+ist das nicht.
 
 <details>
 <summary><b>Robustheit, Displaypflege und Akku im Detail</b></summary>
@@ -231,8 +234,9 @@ Geschätzt reicht der Akku gut 5 Wochen; gemessen ist das nicht.
 - **Stromsparen:** Während der 29 s Refresh schläft der Chip (Light Sleep, geweckt durch BUSY). Anfragen an denselben
   Server teilen sich eine Verbindung. Kommt oder geht jemand, wird nichts neu geladen, was noch frisch ist.
 - **Akku-Schätzung:** Mit angenommenen 40 mA für den wachen Chip, 60 mA fürs WLAN und 27 mA fürs Panel braucht ein
-  simulierter Tag (37 volle Durchgänge, 70 Blicke auf die Anwesenheit) 27 mAh, ohne das Stromsparen 46. Der Ruhestrom
-  der Platine ist nicht bekannt und fehlt darin.
+  simulierter Tag (37 volle Durchgänge, 70 Blicke auf die Anwesenheit) 27 mAh, ohne das Stromsparen 46. Bei
+  angenommenen 1500 mAh nutzbarer Kapazität wären das 8 Wochen. Der Ruhestrom der Platine ist nicht bekannt und fehlt
+  darin, deshalb die vorsichtigeren 6 Wochen.
 - **Gemessener Kaltstart** vom 28.11.2026 ([vollständiges Log](docs/logs/geraet_aufwachen.log)):
 
 ```text
@@ -253,7 +257,7 @@ sleeping 1741 s
 <img src="docs/img/updates.png" width="800" alt="Ablauf eines Updates: Mac verschlüsselt und signiert, Server und Cloudflare sehen nur Chiffretext, das Gerät prüft und entschlüsselt">
 
 `tools/release.sh` baut die Firmware, verschlüsselt und signiert sie und legt sie per ssh auf einen kleinen
-Server. Das Gerät schaut bei jedem Aufwachen nach und installiert eine neuere Version sofort. Weil die Firmware
+Server. Das Gerät schaut vor jedem neuen Bild nach und installiert eine neuere Version sofort. Weil die Firmware
 WLAN-Passwort und Kalender-Link enthält, ist **die Datei selbst** Ende zu Ende geschützt, nicht nur die
 Verbindung. Cloudflare beendet TLS nämlich an seinem Rand.
 
@@ -267,7 +271,7 @@ Verbindung. Cloudflare beendet TLS nämlich an seinem Rand.
 | Server | schreibgeschützter Container ohne Rechte, Port nur auf der Docker-Bridge |
 | Rückfall | Die neue Version bleibt nur nach einem gültigen Manifest und einem abgeschlossenen Panel-Refresh laut BUSY-Signal |
 
-Die Prüfung kostet pro Aufwachen rund 2 s, ein Update rund 15 s. Unter 30 % Akku gibt es kein Update. Ein
+Die Prüfung kostet höchstens rund 2 s, ein Update 15 bis 20 s. Unter 30 % Akku gibt es kein Update. Ein
 Fehlschlag stört das Dashboard nie. Nach drei Fehlversuchen oder einem Rückfall wartet das Gerät auf die nächste
 Version; den Rückfall merkt es sich im NVS, das auch einen Absturz-Neustart übersteht. Flash Encryption per eFuse ist bewusst nicht aktiv, weil sie unumkehrbar ist.
 
@@ -372,7 +376,7 @@ falschen Farbraum, und das gewählte Verfahren wirkt zu dunkel.</sub>
 pip install -r tools/requirements.txt
 python3 tests/test_ics.py                      # Kalender (oder --ics eigener.ics)
 tools/test_core.sh                             # Kern, Bilder in host/build/test_core
-python3 tests/test_net.py                      # Downloads, braucht den ESP32-Kern der Arduino IDE
+python3 tests/test_net.py                      # Downloads, braucht den ESP32-Kern aus dem Schnellstart
 python3 tests/test_ota.py                      # lokale Testpakete ohne Gerät
 npm ci --prefix server && node --test server/access.test.mjs  # Node.js 24
 python3 tools/dither_eval.py table --imgs DIR  # Dithering-Messung auf eigenen Bildern

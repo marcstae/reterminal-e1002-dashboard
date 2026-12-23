@@ -414,11 +414,11 @@ def chart_cycle():
             ax.text(x + dur / 2, 0.36 if i % 2 == 0 else -0.36, lab, ha="center",
                     va="bottom" if i % 2 == 0 else "top", fontsize=9.5, color="#0b0b0b")
         x += dur
-    ax.text(x + 0.6, 0, f"wach {x:.0f} s,\ndann Deep Sleep\nbis :00 / :30".replace(".", ","),
+    ax.text(x + 0.6, 0, f"nach {x:.0f} s\nDeep Sleep",
             va="center", fontsize=9.5, color="#52514e")
     ax.set_xlim(0, x + 7); ax.set_ylim(-0.95, 0.95)
     ax.set_yticks([])
-    ax.set_xlabel("Sekunden nach dem Aufwachen (gemessen am Gerät)", color="#52514e")
+    ax.set_xlabel("Sekunden nach dem Kaltstart (gemessen am Gerät, 28.11.2026)", color="#52514e")
     for s in ("top", "right", "left"):
         ax.spines[s].set_visible(False)
     ax.spines["bottom"].set_color("#c3c2b7"); ax.tick_params(axis="x", colors="#52514e")
